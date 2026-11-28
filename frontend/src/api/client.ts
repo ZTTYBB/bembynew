@@ -130,7 +130,7 @@ export type Account = {
   id: number;
   name: string;
   phoneNumber: string;
-  apiId: number;
+  apiId: number | null;
   authStatus: AuthStatus;
   proxyId: string | null;
   disabled: boolean;
@@ -291,7 +291,7 @@ export type PasskeySecret = {
 export type AccountExportItem = {
   name: string;
   phoneNumber: string;
-  apiId: number;
+  apiId: number | null;
   apiHash: string;
   sessionString: string | null;
   authStatus: string;
@@ -361,6 +361,8 @@ export type EmbywatchConfig = {
   verifyPlayable?: boolean;
   realWatch?: boolean;
   sequencePlay?: boolean;
+  avoidPeakHours?: boolean;
+  maxEpisodesPerRun?: number;
   ignoreCertErrors?: boolean;
   library?: string;
   proxyId?: string;
@@ -1357,6 +1359,7 @@ export type Settings = {
   check_daily_run: string;
   default_ua: string;
   default_play_duration: string;
+  default_play_duration_max?: string;
   default_device_name: string;
   /** Server-computed: "true" when any AI supplier, legacy setting or env provides a key. */
   ai_key_configured?: string;
@@ -1396,6 +1399,7 @@ export type Settings = {
   schedule_separate_page?: string;
   /** Days to keep job logs; "0" keeps all logs. */
   log_retention_days?: string;
+  log_screenshot_max_count?: string;
   /** Minimum minutes between scheduled runs; "0" disables staggering. */
   schedule_min_gap_minutes?: string;
   /** Max jobs running at once; queued jobs wait for a free slot. */
@@ -1709,7 +1713,7 @@ export type ExportPayload = {
   accounts: Array<{
     name: string;
     phoneNumber: string;
-    apiId: number;
+    apiId: number | null;
     apiHash: string;
     sessionString: string | null;
     authStatus: string;

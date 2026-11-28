@@ -169,43 +169,61 @@ export async function assertPublicUrl(rawUrl: string): Promise<void> {
 export type SsrfFetchOptions = {
   /** Hops to follow before giving up. */
   maxHops?: number;
-  /**
-   * When false the 3xx is handed back untouched instead of being followed, for a caller that
-   * relays the redirect to a browser rather than resolving it itself.
-   */
+  /** Hand redirects back to callers that rewrite Location for a browser. */
   followRedirects?: boolean;
+  /** A caller's authorization boundary, checked before every request. */
+  allowUrl?: (url: string) => boolean;
 };
 
-/**
- * Validates the initial URL and every redirect target against `assertPublicUrl` before
- * following it, so a public host cannot 3xx-redirect the request to localhost, the cloud
- * metadata service, or anything else internal. The dispatcher checks again at connect time,
- * which is what a name that changes its answer between the two would otherwise slip past.
- */
+/** Check the actual socket address as well as each URL, including redirect hops. */
 export async function ssrfSafeFetch(
   startUrl: string,
   init: RequestInit,
   options: number | SsrfFetchOptions = {},
 ): Promise<globalThis.Response> {
-  // The third argument used to be a bare hop count; still accepted so callers need not change.
-  const { maxHops = 5, followRedirects = true } =
+  const { maxHops = 5, followRedirects = true, allowUrl } =
     typeof options === "number" ? { maxHops: options } : options;
+  if (!Number.isInteger(maxHops) || maxHops < 0 || maxHops > 20) {
+    throw new Error("Invalid redirect limit");
+  }
 
-  let current = startUrl;
+  let current = new URL(startUrl);
+  let method = (init.method ?? "GET").toUpperCase();
+  let body = init.body;
+  const headers = new Headers(init.headers);
   for (let hop = 0; hop <= maxHops; hop++) {
-    await assertPublicUrl(current);
+    init.signal?.throwIfAborted();
+    if (allowUrl && !allowUrl(current.toString())) throw new Error("Redirect URL is outside this viewer session");
+    await assertPublicUrl(current.toString());
+    init.signal?.throwIfAborted();
     const resp = (await undiciFetch(current, {
-      ...(init as any),
+      ...init,
+      method,
+      headers: Object.fromEntries(headers.entries()),
+      body,
       redirect: "manual",
       dispatcher: ssrfAgent,
-    })) as unknown as globalThis.Response;
-    if (followRedirects && resp.status >= 300 && resp.status < 400) {
-      const location = resp.headers.get("location");
-      if (!location) return resp;
-      current = new URL(location, current).toString();
-      continue;
+    } as Parameters<typeof undiciFetch>[1])) as unknown as globalThis.Response;
+    if (!followRedirects || ![301, 302, 303, 307, 308].includes(resp.status)) return resp;
+    const location = resp.headers.get("location");
+    if (!location) return resp;
+    // No redirect body is consumed by the caller. Release its connection even
+    // when the next URL is malformed, refused, or exceeds the hop limit.
+    await resp.body?.cancel();
+    if (hop === maxHops) throw new Error("Too many redirects");
+    const next = new URL(location, current);
+    if (next.origin !== current.origin) {
+      for (const name of ["authorization", "proxy-authorization", "cookie", "cookie2", "origin", "referer", "x-telegram-init-data"]) {
+        headers.delete(name);
+      }
     }
-    return resp;
+    if ((resp.status === 303 && method !== "GET" && method !== "HEAD") ||
+        ((resp.status === 301 || resp.status === 302) && method === "POST")) {
+      method = "GET";
+      body = undefined;
+      for (const name of ["content-type", "content-length", "content-encoding", "content-language", "content-location"]) headers.delete(name);
+    }
+    current = next;
   }
   throw new Error("Too many redirects");
 }

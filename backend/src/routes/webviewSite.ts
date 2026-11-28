@@ -1,6 +1,7 @@
 import { Router, raw } from "express";
 import type { Request, Response } from "express";
-import { assertPublicUrl, ssrfSafeFetch } from "../tg/safeFetch";
+import { ssrfSafeFetch } from "../tg/safeFetch";
+import { WebviewTransfer, sendWebviewError } from "./webviewTransfer";
 import {
   registrableDomain,
   resolveWebviewTicket,
@@ -231,12 +232,6 @@ router.all(/.*/, async (req: Request, res: Response) => {
     res.status(403).json({ error: "outside this viewer session" });
     return;
   }
-  try {
-    await assertPublicUrl(url);
-  } catch {
-    res.status(400).json({ error: "URL not allowed" });
-    return;
-  }
 
   const headers: Record<string, string> = {};
   for (const [name, value] of Object.entries(req.headers)) {
@@ -255,16 +250,16 @@ router.all(/.*/, async (req: Request, res: Response) => {
       ? undefined
       : new Uint8Array(req.body);
 
+  let transfer: WebviewTransfer | undefined;
   try {
-    // The redirect is relayed rather than resolved here: the browser has to see it, or the
-    // app's address never changes and its router stays on the page it was told to leave.
-    // The Location rewriting below is what needs the 3xx to actually arrive.
-    const upstream = await ssrfSafeFetch(
+    transfer = new WebviewTransfer(req, res, ticket.id);
+    // Relay redirects so the app's router observes its new location.
+    const upstream = await transfer.fetch((signal) => ssrfSafeFetch(
       url,
-      { method: req.method, headers, body },
-      { followRedirects: false },
-    );
-    const contentType = upstream.headers.get("content-type") ?? "text/html";
+      { method: req.method, headers, body, signal },
+      { followRedirects: false, allowUrl: (next) => ticketAllowsUrl(ticket, next) },
+    ));
+    const contentType = upstream.headers.get("content-type") ?? "application/octet-stream";
 
     res.status(upstream.status);
     res.setHeader("Content-Type", contentType);
@@ -310,15 +305,12 @@ router.all(/.*/, async (req: Request, res: Response) => {
         : "frame-ancestors 'self'",
     );
 
-    if (!contentType.includes("text/html")) {
-      res.send(Buffer.from(await upstream.arrayBuffer()));
-      return;
-    }
     const finalUrl = (upstream.url || url).split("#")[0];
-    res.send(rewriteHtml(await upstream.text(), finalUrl, ticket));
-  } catch (err: any) {
-    console.warn(`[webview] ${req.method} failed for ${url.slice(0, 140)}: ${err?.message ?? err}`);
-    res.status(502).json({ error: err?.message ?? "proxy failed" });
+    await transfer.send(upstream, (html) => rewriteHtml(html, finalUrl, ticket));
+  } catch (error) {
+    sendWebviewError(res, error);
+  } finally {
+    transfer?.dispose();
   }
 });
 

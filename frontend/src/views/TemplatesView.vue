@@ -1340,7 +1340,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, nextTick, onMounted, onUnmounted, watch } from 'vue';
+import { ref, reactive, computed, nextTick, onMounted, onUnmounted, watch, type Ref } from 'vue';
 import { templatesApi, settingsApi, accountsApi, tgClientApi, jobsApi, type JobTemplate, type Settings, type UAPreset, type Proxy, type EmbywatchConfig, type AutoregConfig, type AvailableAccount } from '../api/client';
 import { advancedActionOptions, defaultWorkflowAction, isAdvancedAction, workflowToConfig, type AdvancedActionType, type CustomAction, type CustomConfig } from '../api/automation';
 import WorkflowActionsEditor from '../components/WorkflowActionsEditor.vue';
@@ -1368,7 +1368,7 @@ function restrictionLabel(account: AvailableAccount) {
 }
 
 type CustomActionForm = {
-  type: AdvancedActionType | 'send_command' | 'send_contact_message' | 'wait_reply' | 'delay' | 'save_tag' | 'click_button' | 'click_message_button' | 'watch_buttons' | 'ai_multiple_btn' | 'enter_captcha' | 'join_group' | 'subscribe_channel' | 'leave_group' | 'unsubscribe_channel' | 'open_mini_app' | 'open_mini_app_url' | 'open_bot_menu_app' | 'mini_app_http' | 'open_url';
+  type: AdvancedActionType | 'send_command' | 'send_contact_message' | 'wait_reply' | 'delay' | 'save_tag' | 'click_button' | 'click_message_button' | 'watch_buttons' | 'watch_codes' | 'ai_multiple_btn' | 'enter_captcha' | 'join_group' | 'subscribe_channel' | 'leave_group' | 'unsubscribe_channel' | 'open_mini_app' | 'open_mini_app_url' | 'open_bot_menu_app' | 'mini_app_http' | 'open_url';
   workflow: CustomAction;
   content: string;
   contentDropdown: string;
@@ -1600,7 +1600,7 @@ watch(templates, () => {
   lastSelectedIdx = null;
 });
 
-const customActions = ref<CustomActionForm[]>([]);
+const customActions: Ref<CustomActionForm[]> = ref([]);
 const customJobMaxRetries = ref(1);
 const customVariables = ref<CustomConfig['variables']>({});
 const customOptions = ref<TemplateOptionDraft[]>([]);
@@ -1754,7 +1754,7 @@ function onUaDropdownChange() {
 function onJobTypeChange() {
   customVariables.value = {};
   customOptions.value = [];
-  Object.assign(embyCfg, { username: '', password: '', playDuration: '', playDurationMax: '', backupUrls: [], userAgent: '', markWatched: true, verifyPlayable: true, realWatch: false, sequencePlay: false, avoidPeakHours: false, ignoreCertErrors: false, library: '' });
+  Object.assign(embyCfg, { username: '', password: '', playDuration: '', playDurationMax: '', backupUrls: [], userAgent: '', markWatched: true, verifyPlayable: true, realWatch: false, sequencePlay: false, avoidPeakHours: false, ignoreCertErrors: false, maxEpisodesPerRun: '', library: '' });
   Object.assign(embyServer, { protocol: 'https', host: '', port: 443 });
   embyUaDropdown.value = '';
   tplProxyId.value = '';
@@ -2139,7 +2139,7 @@ function openAdd() {
     firstRunMaxDays: 0,
   });
   runEveryDaysText.value = '1';
-  Object.assign(embyCfg, { username: '', password: '', playDuration: '', playDurationMax: '', backupUrls: [], userAgent: '', markWatched: true, verifyPlayable: true, realWatch: false, sequencePlay: false, avoidPeakHours: false, ignoreCertErrors: false, library: '' });
+  Object.assign(embyCfg, { username: '', password: '', playDuration: '', playDurationMax: '', backupUrls: [], userAgent: '', markWatched: true, verifyPlayable: true, realWatch: false, sequencePlay: false, avoidPeakHours: false, ignoreCertErrors: false, maxEpisodesPerRun: '', library: '' });
   Object.assign(embyServer, { protocol: 'https', host: '', port: 443 });
   embyUaDropdown.value = '';
   tplProxyId.value = '';
@@ -2211,15 +2211,15 @@ function openEdit(tpl: JobTemplate) {
         tplProxyId.value = c.proxyId ?? '';
         setUaState(c.userAgent ?? '');
       } catch {
-        Object.assign(embyCfg, { username: '', password: '', playDuration: '', playDurationMax: '', backupUrls: [], userAgent: '', markWatched: true, verifyPlayable: true, realWatch: false, sequencePlay: false, avoidPeakHours: false, ignoreCertErrors: false, library: '' });
+        Object.assign(embyCfg, { username: '', password: '', playDuration: '', playDurationMax: '', backupUrls: [], userAgent: '', markWatched: true, verifyPlayable: true, realWatch: false, sequencePlay: false, avoidPeakHours: false, ignoreCertErrors: false, maxEpisodesPerRun: '', library: '' });
         embyUaDropdown.value = '';
       }
     } else {
-      Object.assign(embyCfg, { username: '', password: '', playDuration: '', playDurationMax: '', backupUrls: [], userAgent: '', markWatched: true, verifyPlayable: true, realWatch: false, sequencePlay: false, avoidPeakHours: false, ignoreCertErrors: false, library: '' });
+      Object.assign(embyCfg, { username: '', password: '', playDuration: '', playDurationMax: '', backupUrls: [], userAgent: '', markWatched: true, verifyPlayable: true, realWatch: false, sequencePlay: false, avoidPeakHours: false, ignoreCertErrors: false, maxEpisodesPerRun: '', library: '' });
       embyUaDropdown.value = '';
     }
   } else if (tpl.jobType === 'custom') {
-    Object.assign(embyCfg, { username: '', password: '', playDuration: '', playDurationMax: '', backupUrls: [], userAgent: '', markWatched: true, verifyPlayable: true, realWatch: false, sequencePlay: false, avoidPeakHours: false, ignoreCertErrors: false, library: '' });
+    Object.assign(embyCfg, { username: '', password: '', playDuration: '', playDurationMax: '', backupUrls: [], userAgent: '', markWatched: true, verifyPlayable: true, realWatch: false, sequencePlay: false, avoidPeakHours: false, ignoreCertErrors: false, maxEpisodesPerRun: '', library: '' });
     Object.assign(embyServer, { protocol: 'https', host: '', port: 443 });
     if (tpl.config) {
       try {
@@ -2304,7 +2304,7 @@ function openEdit(tpl: JobTemplate) {
       customJobMaxRetries.value = 1;
     }
   } else if (tpl.jobType === 'autoreg') {
-    Object.assign(embyCfg, { username: '', password: '', playDuration: '', playDurationMax: '', backupUrls: [], userAgent: '', markWatched: true, verifyPlayable: true, realWatch: false, sequencePlay: false, avoidPeakHours: false, ignoreCertErrors: false, library: '' });
+    Object.assign(embyCfg, { username: '', password: '', playDuration: '', playDurationMax: '', backupUrls: [], userAgent: '', markWatched: true, verifyPlayable: true, realWatch: false, sequencePlay: false, avoidPeakHours: false, ignoreCertErrors: false, maxEpisodesPerRun: '', library: '' });
     Object.assign(embyServer, { protocol: 'https', host: '', port: 443 });
     customActions.value = [];
     Object.assign(autoregCfg, defaultAutoregCfg());
@@ -2339,7 +2339,7 @@ function openEdit(tpl: JobTemplate) {
     }
   } else {
     // checkin
-    Object.assign(embyCfg, { username: '', password: '', playDuration: '', playDurationMax: '', backupUrls: [], userAgent: '', markWatched: true, verifyPlayable: true, realWatch: false, sequencePlay: false, avoidPeakHours: false, ignoreCertErrors: false, library: '' });
+    Object.assign(embyCfg, { username: '', password: '', playDuration: '', playDurationMax: '', backupUrls: [], userAgent: '', markWatched: true, verifyPlayable: true, realWatch: false, sequencePlay: false, avoidPeakHours: false, ignoreCertErrors: false, maxEpisodesPerRun: '', library: '' });
     Object.assign(embyServer, { protocol: 'https', host: '', port: 443 });
     customActions.value = [];
     tplCheckinSuccessContains.value = '';
@@ -2509,7 +2509,7 @@ function onCreateJobsKeydown(event: KeyboardEvent) {
   if (event.key !== 'Tab') return;
   const controls = [...(createJobsModal.value?.querySelectorAll<HTMLElement>('button:not([disabled]),input:not([disabled]),select:not([disabled])') ?? [])].filter((element) => element.getClientRects().length);
   const first = controls[0];
-  const last = controls.at(-1);
+  const last = controls[controls.length - 1];
   if (!first || !last) { event.preventDefault(); createJobsModal.value?.focus(); }
   else if (event.shiftKey && (document.activeElement === first || document.activeElement === createJobsModal.value)) {
     event.preventDefault(); last.focus();

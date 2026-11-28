@@ -1,4 +1,5 @@
 import { randomBytes } from "crypto";
+import { parse } from "tldts";
 
 // A page shown in the messenger viewer is served from Bemby's own origin by the proxy, so
 // whatever credential that page's address carries is readable by the site's own scripts
@@ -140,42 +141,25 @@ export function webviewProxyUrl(ticketId: string, url: string): string {
   );
 }
 
-/**
- * Second-level labels that are part of a public suffix rather than something anyone can
- * register, when they sit under a two-letter country code: `com.au`, `co.uk`, `ac.nz` and
- * their like. Without this the last two labels of `shop.com.au` read as `com.au`, and a
- * ticket for one Australian site would authorise the proxy to fetch any of them.
- *
- * A heuristic rather than the full public suffix list, which is thousands of entries and a
- * dependency this does not otherwise need. It errs towards the tighter answer: an unlisted
- * suffix means the ticket covers less than it could, never more.
- */
-const COUNTRY_SECOND_LEVEL = new Set([
-  "ac", "art", "asn", "biz", "co", "com", "edu", "firm", "gen", "go", "gob", "gouv", "gov",
-  "govt", "id", "in", "info", "ltd", "me", "mil", "ne", "net", "nom", "or", "org", "plc",
-  "sch", "school", "web",
-]);
-
-/**
- * The registrable domain: the part of a host someone actually owns, which is what a
- * same-party comparison has to be made against. Shared with the two viewer routers so all
- * three agree on where one site ends and another begins.
- */
-export function registrableDomain(host: string): string {
-  const labels = host.toLowerCase().replace(/\.$/, "").split(".");
-  if (labels.length <= 2) return labels.join(".");
-  const [sld, tld] = labels.slice(-2);
-  const take = tld.length === 2 && COUNTRY_SECOND_LEVEL.has(sld) ? 3 : 2;
-  // A host that is nothing but a public suffix has no registrable domain; returning it whole
-  // keeps the comparison below to an exact match rather than opening the suffix up.
-  if (labels.length < take) return labels.join(".");
-  return labels.slice(-take).join(".");
+/** Includes private suffixes: two github.io or vercel.app tenants are different sites. */
+function domainInfo(host: string) {
+  return parse(host.toLowerCase().replace(/\.$/, ""), { allowPrivateDomains: true });
 }
 
-/** Whether a host belongs to the given registrable domain, itself included. */
+/** Unknown suffixes, public suffixes and IPs fall back to their exact host. */
+export function registrableDomain(host: string): string {
+  const normalized = host.toLowerCase().replace(/\.$/, "");
+  const result = domainInfo(normalized);
+  return (result.isIcann || result.isPrivate) && result.domain ? result.domain : normalized;
+}
+
+/** A suffix alone never grants all of its tenants access. */
 export function sameParty(host: string, domain: string): boolean {
-  const h = host.toLowerCase();
-  return h === domain || h.endsWith(`.${domain}`);
+  const h = host.toLowerCase().replace(/\.$/, "");
+  const d = domain.toLowerCase().replace(/\.$/, "");
+  if (h === d) return true;
+  const result = domainInfo(d);
+  return Boolean(result.domain && (result.isIcann || result.isPrivate) && h.endsWith(`.${d}`));
 }
 
 /**

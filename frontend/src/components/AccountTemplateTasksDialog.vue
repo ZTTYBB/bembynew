@@ -419,7 +419,7 @@ function onKeydown(event: KeyboardEvent) {
   const controls = [...(modalElement.value?.querySelectorAll<HTMLElement>("button:not([disabled]), input:not([disabled]), select:not([disabled]), summary, [tabindex='0']") ?? [])]
     .filter((element) => element.getClientRects().length);
   const first = controls[0];
-  const last = controls.at(-1);
+  const last = controls[controls.length - 1];
   if (!first || !last) {
     event.preventDefault();
     modalElement.value?.focus();

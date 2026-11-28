@@ -144,21 +144,34 @@ describe("a solver browser that cannot start", () => {
 // refused" -- a Cloudflare answer to a question Cloudflare was never asked.
 describe("a failure inside the app", () => {
   it("refuses no exit, so a retry still has the pool to work with", async () => {
-    // A page that loads, is never challenged, and whose in-app step finds nothing
-    launchCfBrowser.mockResolvedValue(fakeBrowser({ text: "每日签到\n积分 120" }));
+    vi.useFakeTimers();
+    try {
+      // Missing controls are polled for up to eight seconds. Exercise that
+      // deadline without making the test wait on the wall clock.
+      const browser = fakeBrowser({ text: "每日签到\n积分 120" });
+      const close = vi.spyOn(browser, "close");
+      launchCfBrowser.mockResolvedValue(browser);
 
-    const res = await loadCheckinUrl("https://example.com/app", undefined, {
-      miniApp: true,
-      inAppClicks: ["Join giveaway"],
-      proxyCandidates: CANDIDATES,
-      maxWaitMs: 30_000,
-    });
+      const pending = loadCheckinUrl("https://example.com/app", undefined, {
+        miniApp: true,
+        inAppClicks: ["Join giveaway"],
+        proxyCandidates: CANDIDATES,
+        maxWaitMs: 30_000,
+      });
+      await vi.runAllTimersAsync();
+      const res = await pending;
 
-    expect(res.ok).toBe(false);
-    expect(res.reason).toMatch(/Join giveaway/);
-    expect(res.refusedProxyIds).toEqual([]);
-    // And it stopped at the first exit rather than replaying the same miss through the pool
-    expect(res.attempts).toBe(1);
+      expect(res.ok).toBe(false);
+      expect(res.reason).toMatch(/Join giveaway/);
+      expect(res.refusedProxyIds).toEqual([]);
+      // The miss belongs to the page, so the other exits remain untried.
+      expect(res.attempts).toBe(1);
+      expect(launchCfBrowser).toHaveBeenCalledOnce();
+      expect(close).toHaveBeenCalledOnce();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

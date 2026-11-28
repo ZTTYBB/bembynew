@@ -45,7 +45,7 @@
                 <td><button class="status-toggle" :class="record.processed ? 'processed' : ''" :disabled="busy" :title="record.processed ? '重置为未处理' : '标记已处理'" @click="toggleProcessed(record)"><i :class="record.processed ? 'fa-solid fa-circle-check' : 'fa-regular fa-circle'"></i> {{ record.processed ? '已处理' : '未处理' }}</button></td>
                 <td><div class="actions">
                   <button class="btn btn-ghost btn-sm btn-icon" title="上移" :disabled="busy || hasFilter || records[0]?.id === record.id" @click="moveRecord(record, -1)"><i class="fa-solid fa-arrow-up"></i></button>
-                  <button class="btn btn-ghost btn-sm btn-icon" title="下移" :disabled="busy || hasFilter || records.at(-1)?.id === record.id" @click="moveRecord(record, 1)"><i class="fa-solid fa-arrow-down"></i></button>
+                  <button class="btn btn-ghost btn-sm btn-icon" title="下移" :disabled="busy || hasFilter || records[records.length - 1]?.id === record.id" @click="moveRecord(record, 1)"><i class="fa-solid fa-arrow-down"></i></button>
                   <button class="btn btn-ghost btn-sm btn-icon" title="编辑记录" @click="openRecord(record)"><i class="fa-solid fa-pen"></i></button>
                   <button class="btn btn-danger btn-sm btn-icon" title="删除记录" :disabled="busy" @click="deleteRecord(record)"><i class="fa-solid fa-trash"></i></button>
                 </div></td>

@@ -1178,7 +1178,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted, watch } from "vue";
+import { ref, computed, onMounted, onUnmounted, watch, type Ref } from "vue";
 import { useRoute } from "vue-router";
 import DebugPanel from "../components/DebugPanel.vue";
 import PaginationBar from "../components/PaginationBar.vue";
@@ -1202,7 +1202,7 @@ import { debounce } from "../composables/useDebounce";
 import { createLatestRequest } from "../utils/latestRequest";
 
 const route = useRoute();
-const logs = ref<Log[]>([]);
+const logs: Ref<Log[]> = ref([]);
 const jobs = ref<Job[]>([]);
 const filterJobId = usePersistedRef<number | "">("bemby:logs:filterJobId", "");
 const filterText = usePersistedRef<string>("bemby:logs:filterText", "");

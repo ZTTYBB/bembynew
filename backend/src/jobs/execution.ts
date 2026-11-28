@@ -5,6 +5,7 @@ import { registerJob, unregisterJob, registerLiveDetail, clearLiveDetail, cancel
 import { notifyJobEvent, buildFailureMessage, buildSuccessMessage } from "./notify";
 import { collectRunWarnings, completedMessage } from "./runWarnings";
 import { positiveEnvNumber } from "../util/env";
+import { settleQuietly } from "../util/timeout";
 import { JobRecoveryStore, type RecoveryOwner } from "../db/jobRecovery";
 import { hasActiveBatchJob } from "./taskQueue";
 import { persistLogDetailScreenshots } from "./logShots";
@@ -340,10 +341,7 @@ async function perform(entry: Entry): Promise<ExecutionResult> {
     if (watchdog) clearTimeout(watchdog);
     // Bounded cleanup wait: a wedged run must not block the queue and scheduler slot forever
     if (run) {
-      await Promise.race([
-        run.catch(() => {}),
-        new Promise((resolve) => setTimeout(resolve, 5000)),
-      ]);
+      await settleQuietly(run.catch(() => {}), 5000);
     }
     detachTermination?.();
     if (entry.logId != null) {

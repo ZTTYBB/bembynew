@@ -16,7 +16,8 @@ vi.mock("../db/database", () => ({ db: {} }));
 vi.mock("../db/accountAttributes", () => ({ setAccountTag: vi.fn() }));
 vi.mock("../db/warehouse", () => ({ warehouse: { records, setProcessed }, warehouseId: (value: number) => value }));
 vi.mock("../tg/peerTarget", () => ({ resolvePeerTarget: async (_client: unknown, value: string) => value }));
-vi.mock("../jobs/checkin", () => ({
+vi.mock("../jobs/checkin", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../jobs/checkin")>(),
   hasAiInput: () => false, expandCommand: (value: string) => value.replace(/\{uuid\}/g, "generated-id"),
   parseMessages: vi.fn().mockResolvedValue({ html: "", images: [], hasMedia: false, buttons: [] }),
 }));

@@ -8,6 +8,7 @@ import {
   UPDATE_REPO,
   UPGRADE_IMAGE,
   compareVersions,
+  isValidVersion,
   type ReleaseChannel,
 } from '../version';
 
@@ -34,6 +35,21 @@ export type UpdateCheck = {
 
 /** Cached so the Settings page does not hit GitHub on every render. */
 let cache: { at: number; result: UpdateCheck } | null = null;
+let checking: Promise<UpdateCheck> | null = null;
+
+/** The deadline includes body consumption; always release the underlying request. */
+export async function requestWithDeadline<T>(
+  operation: (signal: AbortSignal) => Promise<T>,
+  timeoutMs: number,
+  message: string,
+): Promise<T> {
+  const controller = new AbortController();
+  try {
+    return await withTimeout(operation(controller.signal), timeoutMs, message);
+  } finally {
+    controller.abort();
+  }
+}
 
 function updateCheckEnabled(): boolean {
   const row = db
@@ -57,12 +73,12 @@ function watchtowerConfig(): { url: string; token: string } | null {
 
 /** Whether a release tag belongs to the channel this build came from. */
 export function matchesChannel(tag: string, channel: ReleaseChannel): boolean {
+  if (!isValidVersion(tag)) return false;
   const isDev = tag.startsWith('dev-');
-  const isBeta = /beta/i.test(tag);
+  const isBeta = /-beta(?:[.-]|$)/i.test(tag);
   if (channel === 'dev') return isDev;
   if (channel === 'beta') return isBeta && !isDev;
-  // Stable: a plain vX.Y.Z, so neither dev- nor beta-tagged
-  return !isDev && !isBeta && /^v?\d+\.\d+\.\d+$/.test(tag);
+  return !isDev && !isBeta && /^v?\d+\.\d+\.\d+(?:\+[0-9A-Za-z.-]+)?$/.test(tag);
 }
 
 /** The highest release on `channel` newer than `current`, or null. */
@@ -85,18 +101,20 @@ export function pickNewerRelease(
 }
 
 async function fetchReleases(): Promise<GithubRelease[]> {
-  const res = await withTimeout(
-    fetch(`https://api.github.com/repos/${UPDATE_REPO}/releases?per_page=50`, {
+  return requestWithDeadline(async (signal) => {
+    const res = await fetch(`https://api.github.com/repos/${UPDATE_REPO}/releases?per_page=50`, {
+      signal,
       headers: {
         Accept: 'application/vnd.github+json',
         'User-Agent': 'bemby-update-check',
       },
-    }),
-    CHECK_TIMEOUT_MS,
-    'GitHub did not answer in time',
-  );
-  if (!res.ok) throw new Error(`GitHub returned ${res.status}`);
-  return (await res.json()) as GithubRelease[];
+    });
+    if (!res.ok) throw new Error(`GitHub returned ${res.status}`);
+    const releases: unknown = await res.json();
+    if (!Array.isArray(releases)) throw new Error('GitHub returned an invalid release list');
+    return releases.filter((release): release is GithubRelease =>
+      release !== null && typeof release === 'object' && typeof release.tag_name === 'string');
+  }, CHECK_TIMEOUT_MS, 'GitHub did not answer in time');
 }
 
 async function checkForUpdate(): Promise<UpdateCheck> {
@@ -156,9 +174,15 @@ router.get('/', async (req, res) => {
 
   const force = req.query.refresh === '1' || req.query.refresh === 'true';
   if (force || !cache || Date.now() - cache.at > CACHE_TTL_MS) {
-    cache = { at: Date.now(), result: await checkForUpdate() };
+    if (!checking) {
+      checking = checkForUpdate().then((result) => {
+        cache = { at: Date.now(), result };
+        return result;
+      }).finally(() => { checking = null; });
+    }
+    await checking;
   }
-  const result = cache.result;
+  const result = cache!.result;
   res.json({
     ...base,
     checked: true,
@@ -182,14 +206,15 @@ router.post('/upgrade', async (_req, res) => {
   }
 
   try {
-    const answer = await withTimeout(
-      fetch(`${watchtower.url}/v1/update`, {
+    const answer = await requestWithDeadline(async (signal) => {
+      const response = await fetch(`${watchtower.url}/v1/update`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${watchtower.token}` },
-      }),
-      UPGRADE_TIMEOUT_MS,
-      'Watchtower did not answer in time',
-    );
+        signal,
+      });
+      await response.body?.cancel();
+      return response;
+    }, UPGRADE_TIMEOUT_MS, 'Watchtower did not answer in time');
     if (!answer.ok) {
       res.status(502).json({
         error:

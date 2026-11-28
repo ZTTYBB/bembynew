@@ -21,7 +21,8 @@ vi.mock("../db/database", () => ({
   db: { prepare: () => ({ get: () => undefined, run: () => {}, all: () => [] }) },
 }));
 vi.mock("../db/accountAttributes", () => ({ setAccountTag }));
-vi.mock("../jobs/checkin", () => ({
+vi.mock("../jobs/checkin", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../jobs/checkin")>(),
   hasAiInput: () => false,
   expandCommand: (value: string) => value,
   parseMessages: vi.fn().mockResolvedValue({ html: "", images: [], hasMedia: false, buttons: [] }),

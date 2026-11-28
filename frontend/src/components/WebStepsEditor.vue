@@ -61,7 +61,7 @@
 
       <template v-else-if="s.type === 'web_eval'">
         <div class="form-row">
-          <label class="form-group" :class="{ 'wide-field': s.read === 'console' }">
+          <label class="form-group">
             <span class="form-label">{{ t("jobs.web.labelRead") }}</span>
             <select v-model="s.read" class="form-select">
               <option v-for="read in WEB_EVAL_READS" :key="read" :value="read">{{ t(`jobs.web.read.${read}`) }}</option>

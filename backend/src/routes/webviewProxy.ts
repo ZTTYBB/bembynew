@@ -1,5 +1,6 @@
 import { Router } from "express";
-import { assertPublicUrl, ssrfSafeFetch } from "../tg/safeFetch";
+import { ssrfSafeFetch } from "../tg/safeFetch";
+import { WebviewTransfer, sendWebviewError } from "./webviewTransfer";
 import {
   registrableDomain,
   resolveWebviewTicket,
@@ -378,12 +379,6 @@ router.all(/^\/r\//, async (req, res) => {
     res.status(403).json({ error: "outside this viewer session" });
     return;
   }
-  try {
-    await assertPublicUrl(url);
-  } catch {
-    res.status(400).json({ error: "URL not allowed" });
-    return;
-  }
 
   const headers: Record<string, string> = {};
   for (const [name, value] of Object.entries(req.headers)) {
@@ -404,26 +399,29 @@ router.all(/^\/r\//, async (req, res) => {
       ? undefined
       : new Uint8Array(req.body);
 
+  let transfer: WebviewTransfer | undefined;
   try {
-    const upstream = await ssrfSafeFetch(url, { method: req.method, headers, body });
-    const contentType = upstream.headers.get("content-type") ?? "text/html";
+    transfer = new WebviewTransfer(req, res, ticket.id);
+    const upstream = await transfer.fetch((signal) => ssrfSafeFetch(url, {
+      method: req.method, headers, body, signal,
+    }, { allowUrl: (next) => ticketAllowsUrl(ticket, next) }));
+    const contentType = upstream.headers.get("content-type") ?? "application/octet-stream";
 
     res.status(upstream.status);
     res.setHeader("Content-Type", contentType);
-    // Only Bemby may frame the copy: the proxy is not a way to launder framing for the web
     res.setHeader("Content-Security-Policy", "frame-ancestors 'self'");
     res.setHeader("X-Frame-Options", "SAMEORIGIN");
     res.setHeader("Cache-Control", "no-store");
-
-    if (!contentType.includes("text/html")) {
-      res.send(Buffer.from(await upstream.arrayBuffer()));
-      return;
+    for (const name of ["content-range", "accept-ranges"]) {
+      const value = upstream.headers.get(name);
+      if (value) res.setHeader(name, value);
     }
     const finalUrl = (upstream.url || url).split("#")[0];
-    res.send(rewriteHtml(await upstream.text(), finalUrl, ticket));
-  } catch (err: any) {
-    console.warn(`[webview] ${req.method} failed for ${url.slice(0, 140)}: ${err?.message ?? err}`);
-    res.status(502).json({ error: err?.message ?? "proxy failed" });
+    await transfer.send(upstream, (html) => rewriteHtml(html, finalUrl, ticket));
+  } catch (error) {
+    sendWebviewError(res, error);
+  } finally {
+    transfer?.dispose();
   }
 });
 

@@ -281,7 +281,10 @@
           <div class="card-header-left">
             <i class="fa-solid fa-globe section-icon"></i>
             <span class="card-section-title">{{ t("settings.cfSolver.title") }}</span>
-            <span class="section-summary">{{ cfStatus?.installed ? `已安装 (v${cfStatus.version || 'CloakBrowser'})` : '未安装' }}</span>
+            <span class="section-summary">
+              {{ cfChromiumInstalled ? t("settings.cfSolver.stateInstalled") : t("settings.cfSolver.stateNotInstalled") }}
+              <template v-if="cfChromiumInstalled && cfChromiumVersion"> ({{ cfChromiumVersion }})</template>
+            </span>
           </div>
           <div class="card-header-right">
             <i class="fa-solid fa-chevron-down toggle-arrow" :class="{ 'arrow-up': openSections.cfSolver }"></i>
@@ -2318,7 +2321,7 @@
           >
             <input
               type="checkbox"
-              :checked="updateCheckEnabled"
+              :checked="updateCheckOn"
               @change="toggleUpdateCheck"
             />
             <span>{{ t("settings.updateCheckToggle") }}</span>

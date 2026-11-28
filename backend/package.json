@@ -3,14 +3,15 @@
   "version": "1.0.15",
   "scripts": {
     "start": "node dist/server.js",
-    "build": "tsc",
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
     "dev": "tsx watch src/server.ts",
     "test": "vitest run",
     "test:watch": "vitest"
   },
   "dependencies": {
     "argon2": "^0.45.1",
-    "better-sqlite3": "^9.4.3",
+    "better-sqlite3": "^13.2.0",
     "cloakbrowser": "^0.5.3",
     "cors": "^2.8.5",
     "dotenv": "^16.4.5",
@@ -22,9 +23,9 @@
     "mailparser": "^3.9.14",
     "playwright-core": "^1.62.0",
     "socks": "^2.8.9",
-    "svg-captcha": "^1.4.0",
     "telegram": "^2.26.22",
-    "undici": "^8.5.0",
+    "tldts": "^7.6.2",
+    "undici": "^8.14.0",
     "ws": "^8.21.0"
   },
   "devDependencies": {
@@ -46,8 +47,15 @@
     "esbuild@0.28.1": true,
     "esbuild@0.21.5": true,
     "utf-8-validate@5.0.10": true,
-    "better-sqlite3@9.6.0": true,
     "bufferutil@4.1.0": true,
     "es5-ext@0.10.64": true
+  },
+  "engines": {
+    "node": ">=22.23.5 <23",
+    "npm": "11.x"
+  },
+  "packageManager": "npm@11.12.1",
+  "overrides": {
+    "qs": "^6.17.1"
   }
 }

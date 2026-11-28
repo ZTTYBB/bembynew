@@ -55,21 +55,97 @@ export const UPGRADE_IMAGE =
 export const UPDATE_REPO =
   (process.env.BEMBY_UPDATE_REPO ?? '').trim() || 'ZTTYBB/bembynew';
 
-/** Compares dotted numeric versions; a pre-release suffix sorts below its release. */
-export function compareVersions(a: string, b: string): number {
-  const parse = (v: string) => {
-    const [core, pre = ''] = v.replace(/^v/, '').split('-', 2);
-    const nums = core.split('.').map((n) => Number.parseInt(n, 10) || 0);
-    return { nums, pre };
-  };
-  const left = parse(a);
-  const right = parse(b);
-  for (let i = 0; i < 3; i++) {
-    const d = (left.nums[i] ?? 0) - (right.nums[i] ?? 0);
-    if (d !== 0) return d > 0 ? 1 : -1;
-  }
-  // 1.2.0-beta.1 is older than 1.2.0
-  if (left.pre && !right.pre) return -1;
-  if (!left.pre && right.pre) return 1;
-  return left.pre === right.pre ? 0 : left.pre > right.pre ? 1 : -1;
+/** A parsed SemVer core plus an optional prerelease. Build metadata is intentionally omitted. */
+type ParsedVersion = {
+  core: [bigint, bigint, bigint];
+  prerelease: string[] | null;
+  dev: boolean;
+};
+
+const MAX_VERSION_LENGTH = 256;
+const CORE_PATTERN = '(0|[1-9]\\d*)(?:\\.(0|[1-9]\\d*))?(?:\\.(0|[1-9]\\d*))?';
+const SEMVER_PATTERN = new RegExp(
+  `^v?${CORE_PATTERN}(?:-([0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*))?(?:\\+([0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*))?$`,
+);
+const DEV_PATTERN = new RegExp(`^dev-(v?${CORE_PATTERN})-(0|[1-9]\\d*)$`);
+
+function parseCore(major: string, minor?: string, patch?: string): [bigint, bigint, bigint] {
+  return [BigInt(major), BigInt(minor ?? '0'), BigInt(patch ?? '0')];
 }
+
+function validPrereleaseIdentifiers(value: string): string[] | null {
+  const identifiers = value.split('.');
+  if (identifiers.some((id) => /^\d+$/.test(id) && id.length > 1 && id.startsWith('0'))) {
+    return null;
+  }
+  return identifiers;
+}
+
+function parseVersion(value: string): ParsedVersion | null {
+  if (typeof value !== 'string' || value.length === 0 || value.length > MAX_VERSION_LENGTH) return null;
+
+  const dev = DEV_PATTERN.exec(value);
+  if (dev) {
+    const [, , major, minor, patch, counter] = dev;
+    return {
+      core: parseCore(major, minor, patch),
+      prerelease: ['dev', counter],
+      dev: true,
+    };
+  }
+
+  const match = SEMVER_PATTERN.exec(value);
+  if (!match) return null;
+  const [, major, minor, patch, prereleaseText] = match;
+  const prerelease = prereleaseText === undefined
+    ? null
+    : validPrereleaseIdentifiers(prereleaseText);
+  if (prereleaseText !== undefined && prerelease === null) return null;
+  return { core: parseCore(major, minor, patch), prerelease, dev: false };
+}
+
+/** True only for a SemVer tag (allowing the project's `dev-vX.Y.Z-N` form). */
+export function isValidVersion(value: string): boolean {
+  return parseVersion(value) !== null;
+}
+
+function comparePrerelease(left: string[] | null, right: string[] | null): number {
+  if (left === null) return right === null ? 0 : 1;
+  if (right === null) return -1;
+
+  const count = Math.min(left.length, right.length);
+  for (let i = 0; i < count; i++) {
+    const a = left[i];
+    const b = right[i];
+    if (a === b) continue;
+
+    const aNumeric = /^\d+$/.test(a);
+    const bNumeric = /^\d+$/.test(b);
+    if (aNumeric && bNumeric) {
+      const an = BigInt(a);
+      const bn = BigInt(b);
+      return an < bn ? -1 : 1;
+    }
+    if (aNumeric !== bNumeric) return aNumeric ? -1 : 1;
+    return a < b ? -1 : 1;
+  }
+  if (left.length === right.length) return 0;
+  return left.length < right.length ? -1 : 1;
+}
+
+/**
+ * Compares SemVer, including numeric prerelease identifiers; build metadata is ignored.
+ * Missing minor/patch components are treated as zero for legacy `1` / `1.2` tags.
+ * Invalid values are unordered and compare equal so callers never offer them as updates.
+ */
+export function compareVersions(a: string, b: string): number {
+  const left = parseVersion(a);
+  const right = parseVersion(b);
+  if (!left || !right) return 0;
+
+  for (let i = 0; i < 3; i++) {
+    if (left.core[i] !== right.core[i]) return left.core[i] < right.core[i] ? -1 : 1;
+  }
+  return comparePrerelease(left.prerelease, right.prerelease);
+}
+

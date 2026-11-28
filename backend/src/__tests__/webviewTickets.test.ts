@@ -32,6 +32,22 @@ describe("registrableDomain", () => {
   it("is case and trailing-dot insensitive", () => {
     expect(registrableDomain("API.Shop.COM.AU.")).toBe("shop.com.au");
   });
+
+  it.each([
+    ["alice.github.io", "alice.github.io"],
+    ["api.alice.github.io", "alice.github.io"],
+    ["app.foo.vercel.app", "foo.vercel.app"],
+    ["api.project.pages.dev", "project.pages.dev"],
+    ["api.project.appspot.com", "project.appspot.com"],
+  ])("recognizes the private suffix boundary of %s", (host, expected) => {
+    expect(registrableDomain(host)).toBe(expected);
+  });
+
+  it.each(["github.io", "vercel.app", "co.uk", "app.example.invalid", "8.8.8.8"])(
+    "falls back to the exact host for a suffix, unknown TLD or IP: %s", (host) => {
+      expect(registrableDomain(host)).toBe(host);
+    },
+  );
 });
 
 describe("sameParty", () => {
