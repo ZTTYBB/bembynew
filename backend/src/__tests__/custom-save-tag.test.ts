@@ -15,7 +15,7 @@ const { client, setAccountTag } = vi.hoisted(() => ({
 
 vi.mock("telegram", async (importOriginal) => ({
   ...await importOriginal<typeof import("telegram")>(),
-  TelegramClient: vi.fn(() => client),
+  TelegramClient: vi.fn(function () { return client; }),
 }));
 vi.mock("../db/database", () => ({
   db: { prepare: () => ({ get: () => undefined, run: () => {}, all: () => [] }) },

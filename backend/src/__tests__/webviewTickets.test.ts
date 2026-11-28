@@ -81,6 +81,21 @@ describe("ticketAllowsUrl", () => {
     expect(ticketAllowsUrl(ticket, "https://anything.com.au/")).toBe(false);
   });
 
+  it.each(["github.io", "vercel.app", "pages.dev", "appspot.com"])("isolates different hosted tenants under %s", (suffix) => {
+    const ticket = issueWebviewTicket(`https://alice.${suffix}/app`, "app");
+    expect(ticketAllowsUrl(ticket, `https://bob.${suffix}/api`)).toBe(false);
+    expect(ticketAllowsUrl(ticket, `https://api.alice.${suffix}/api`)).toBe(true);
+  });
+
+  it("rejects scheme, port and embedded credential changes", () => {
+    const ticket = issueWebviewTicket("https://app.example.com/start", "app");
+    expect(ticketAllowsUrl(ticket, "http://app.example.com/api")).toBe(false);
+    expect(ticketAllowsUrl(ticket, "https://api.example.com:8443/api")).toBe(false);
+    expect(ticketAllowsUrl(ticket, "https://user:pass@app.example.com/api")).toBe(false);
+    const unknown = issueWebviewTicket("https://app.example.invalid/start", "app");
+    expect(ticketAllowsUrl(unknown, "https://child.app.example.invalid/api")).toBe(false);
+  });
+
   it("refuses an unrelated site and a non-http scheme", () => {
     const ticket = issueWebviewTicket("https://app.example.com/start", "app");
     expect(ticketAllowsUrl(ticket, "https://evil.test/")).toBe(false);

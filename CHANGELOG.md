@@ -4,6 +4,37 @@ All notable changes to Bemby are documented here.
 
 ---
 
+## v1.0.16
+
+安全加固与工程链路升级：强化 Webview SSRF 重定向与多租户子域隔离、传输背压与超时限制、严格 SemVer 比较、固定 Node `22.23.5` + `npm@11.12.1`、新增发布前自动校验工作流（`validate.yml`），并升级 Vitest 5 测试套件。
+
+Hardens Webview SSRF redirects, multi-tenant domain scoping and streaming transfer limits, improves strict SemVer parsing and Emby `maxEpisodesPerRun` defaults/resets, pins Node `22.23.5` and `npm@11.12.1`, adds pre-release CI validation (`validate.yml`), and updates the backend suite to Vitest 5.
+
+### 中文
+
+**安全与修复**
+
+- **Webview 代理与 SSRF 加固** -- [safeFetch.ts](backend/src/tg/safeFetch.ts)、[webviewTickets.ts](backend/src/tg/webviewTickets.ts) 与 [webviewTransfer.ts](backend/src/routes/webviewTransfer.ts) 加强跨站重定向敏感请求头剥离（`authorization` / `cookie` / `origin` / `referer` / `x-telegram-init-data`）及 `301/302/303` 处理，校验协议/端口并拒绝内嵌账密，隔离 `github.io`/`vercel.app` 等多租户站点，并限制响应体大小、并发、空闲及总超时。
+- **版本比较与 Emby 连播收尾修复** -- [version.ts](backend/src/version.ts) 与 [updates.ts](backend/src/routes/updates.ts) 实现严格 SemVer 与 `dev-vX.Y.Z-N` 解析排序并合并并发检查请求；[JobsView.vue](frontend/src/views/JobsView.vue) 与 [TemplatesView.vue](frontend/src/views/TemplatesView.vue) 补齐表单重置时的 `maxEpisodesPerRun` 清空，[embywatch.test.ts](backend/src/__tests__/embywatch.test.ts) 补充默认 2 集上限验证。
+
+**工程化与 CI**
+
+- **环境锁定与自动验证** -- 新增 [.nvmrc](.nvmrc)（`22.23.5`）、[validate.yml](.github/workflows/validate.yml)（前后端 `npm ci` + `typecheck` + `test` + `build`）与 [tsconfig.build.json](backend/tsconfig.build.json)，并在 [docker-publish.yml](.github/workflows/docker-publish.yml) 构建镜像前强制执行校验。
+- **依赖与测试升级** -- 后端升级 `better-sqlite3@12.11.1` 与 `vitest@5.1.2` 并适配构造器 Mock 用例，前端新增 `vue-tsc` 类型检查与原生 `tests/*.test.mjs` 单元测试。
+
+### English
+
+**Security & Fixes**
+
+- **Webview proxy & SSRF hardening** -- [safeFetch.ts](backend/src/tg/safeFetch.ts), [webviewTickets.ts](backend/src/tg/webviewTickets.ts), and [webviewTransfer.ts](backend/src/routes/webviewTransfer.ts) strip sensitive headers across cross-origin redirects, enforce scheme/port matching and PSL tenant isolation, reject embedded credentials, and enforce concurrency, size, idle, and deadline limits for Webview proxying.
+- **SemVer & Emby polish** -- [version.ts](backend/src/version.ts) and [updates.ts](backend/src/routes/updates.ts) enforce strict SemVer parsing and coalesce concurrent update checks; [JobsView.vue](frontend/src/views/JobsView.vue) and [TemplatesView.vue](frontend/src/views/TemplatesView.vue) reset `maxEpisodesPerRun` consistently.
+
+**Tooling & CI**
+
+- **Pinned runtime & pre-publish validation** -- Adds [.nvmrc](.nvmrc) (`22.23.5`), [validate.yml](.github/workflows/validate.yml), and [tsconfig.build.json](backend/tsconfig.build.json), wired into [docker-publish.yml](.github/workflows/docker-publish.yml) before Docker image builds; upgrades backend test runner to `vitest@5.1.2` + `better-sqlite3@12.11.1` and adds frontend `typecheck` & unit tests.
+
+---
+
 ## v1.0.15
 
 新增 Emby 观看任务跳过 SSL/TLS 证书验证支持，并暴露证书错误诊断码，解决服务器或视频节点证书过期、域名不匹配或自签名时无法连接和播放的问题。

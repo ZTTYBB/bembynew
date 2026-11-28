@@ -86,7 +86,7 @@ Bemby可签到市面上所有的服（需要正确配置）。无论是TG内，�
 - **批量永久静音机器人** — 在模板列表中勾选多个模板，一键为所有关联账号永久静音对应机器人通知（内置速率限制保护）
 - **账号导出/导入** — 在设置页面将 Telegram 会话数据导出为 JSON 文件，可导入至另一 Bemby 实例，无需重新认证
 - **开发者日志** — 在日志视图中开启"显示开发者日志"，可查看 AI 提示词及响应（含各次重试的回答）、各阶段耗时（连接、等待回复、按钮点击、按钮响应）、错误类型等调试信息；AI 步骤旁显示烧杯图标，点击可打开调试面板，支持实时修改提示词并重新调用 AI
-- **登录验证码** — 管理员登录页面使用图形验证码
+- **登录保护** — 管理员登录限制尝试频率，默认密码登录后强制修改
 - **移动端友好** — 响应式布局，侧边栏折叠为汉堡菜单；表格自适应隐藏次要列；弹窗固定于顶部并使用动态视口高度避免被浏览器界面遮挡；任务列表的操作按钮在移动端合并为单一 ⋯ 按钮，点击后从屏幕底部弹出操作菜单
 - **界面状态持久化** — 任务和日志页面的筛选条件、列排序方式在刷新后自动恢复；登录后自动跳回上次访问的页面
 - **Web 管理门户** — Vue 3 单页应用，用于管理账号、任务、设置和查看日志
@@ -293,7 +293,7 @@ Railway 连接本仓库后会用 `Dockerfile` 构建。仓库里的 `railway.tom
 
 ## 本地开发
 
-**所需工具：** Node.js 20+、Git
+**所需工具：** Node.js 22.23.5、npm 11.12.1、Git（Node 版本记录在 `.nvmrc`）。升级 Node 后在前后端分别执行 `npm ci`，不要直接复用其他 Node 主版本安装的 `node_modules`。
 
 ```bash
 git clone https://github.com/ZTTYBB/bembynew.git
@@ -328,7 +328,7 @@ bemby/
 │       │   ├── embywatch.ts   -- Emby 播放模拟
 │       │   └── notify.ts      -- 任务通知（机器人，回退到账号自发）
 │       ├── routes/
-│       │   ├── auth.ts        -- 登录、JWT、凭证管理、验证码
+│       │   ├── auth.ts        -- 登录、JWT、凭证管理与登录限流
 │       │   ├── accounts.ts    -- Telegram 账号 CRUD 及认证流程
 │       │   ├── jobs.ts        -- 任务 CRUD 及手动触发
 │       │   ├── logs.ts        -- 任务执行日志查询
@@ -517,7 +517,7 @@ A self-hosted automation tool for managing daily Telegram bot check-ins (签到)
 - **Bulk mute bot** — from the Templates list, mute a bot forever across all linked Telegram accounts in one action; built-in rate-limit protection between account calls
 - **Account export/import** — export Telegram session data from Settings as a JSON file and import it into another Bemby instance without re-authenticating
 - **Developer logs** — enable "Show developer logs" in the log view to see timing breakdowns (connect, reply latency, button click, button response), AI prompt and response (including responses from each retry attempt), error type, and per-step metadata; a flask icon on any AI step opens a debug panel where you can edit the prompt and re-run the AI call live
-- **Login CAPTCHA** — SVG CAPTCHA on the admin login page
+- **Login protection** — rate-limited admin sign-in and a required password change when using the default password
 - **Mobile-friendly** — responsive layout, sidebar collapses to a hamburger menu; tables hide secondary columns on narrow screens; modals pin to the top and use dynamic viewport height to stay clear of browser chrome; job action buttons merge into a single ⋯ button on mobile, opening a bottom action sheet
 - **UI state persistence** — filter selections and column sort order are restored automatically on refresh; login redirects back to the last visited page
 - **Web admin portal** — Vue 3 SPA for managing accounts, jobs, settings, and viewing logs
@@ -640,7 +640,7 @@ Go to **Settings** to configure:
 
 ### Local development
 
-**Requirements:** Node.js 20+, Git
+**Requirements:** Node.js 22.23.5, npm 11.12.1 and Git (the Node version is recorded in `.nvmrc`). Run `npm ci` in both packages after changing Node versions; do not reuse `node_modules` from another Node major.
 
 ```bash
 git clone https://github.com/ZTTYBB/bembynew.git
@@ -675,7 +675,7 @@ bemby/
 │       │   ├── embywatch.ts   -- Emby playback simulation
 │       │   └── notify.ts      -- job notifications (bot, account fallback)
 │       ├── routes/
-│       │   ├── auth.ts        -- Login, JWT, credential management, CAPTCHA
+│       │   ├── auth.ts        -- Login, JWT, credential management and rate limiting
 │       │   ├── accounts.ts    -- Telegram account CRUD and auth flow
 │       │   ├── jobs.ts        -- Job CRUD and manual trigger
 │       │   ├── logs.ts        -- Job execution log queries

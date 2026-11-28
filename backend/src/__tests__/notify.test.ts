@@ -17,11 +17,11 @@ vi.mock("undici", () => ({ fetch: (...args: unknown[]) => undiciFetch(...args) }
 const sendMessage = vi.fn();
 const destroy = vi.fn();
 vi.mock("telegram", () => ({
-  TelegramClient: vi.fn().mockImplementation(() => ({
+  TelegramClient: vi.fn().mockImplementation(function () { return ({
     connect: vi.fn(),
     sendMessage,
     destroy,
-  })),
+  }); }),
   Logger: vi.fn(),
 }));
 vi.mock("telegram/extensions/Logger", () => ({ LogLevel: { NONE: 0 } }));

@@ -11,7 +11,7 @@ const { client, records, setProcessed } = vi.hoisted(() => ({
   },
   records: vi.fn(), setProcessed: vi.fn(),
 }));
-vi.mock("telegram", async (importOriginal) => ({ ...await importOriginal<typeof import("telegram")>(), TelegramClient: vi.fn(() => client) }));
+vi.mock("telegram", async (importOriginal) => ({ ...await importOriginal<typeof import("telegram")>(), TelegramClient: vi.fn(function () { return client; }) }));
 vi.mock("../db/database", () => ({ db: {} }));
 vi.mock("../db/accountAttributes", () => ({ setAccountTag: vi.fn() }));
 vi.mock("../db/warehouse", () => ({ warehouse: { records, setProcessed }, warehouseId: (value: number) => value }));

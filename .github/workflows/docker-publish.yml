@@ -11,6 +11,8 @@ on:
         type: string
 
 jobs:
+  validate:
+    uses: ./.github/workflows/validate.yml
   meta:
     runs-on: ubuntu-latest
     outputs:
@@ -57,7 +59,7 @@ jobs:
 
   # Build each platform natively -- no QEMU
   build:
-    needs: meta
+    needs: [meta, validate]
     permissions:
       contents: read
       packages: write   # push to GHCR with the built-in GITHUB_TOKEN

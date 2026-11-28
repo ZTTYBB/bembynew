@@ -9,12 +9,12 @@ const {
   const mockConnect = vi.fn().mockResolvedValue(undefined);
   const mockDestroy = vi.fn().mockResolvedValue(undefined);
   const mockDownloadProfilePhoto = vi.fn();
-  const MockTelegramClient = vi.fn().mockReturnValue({
+  const MockTelegramClient = vi.fn().mockImplementation(function () { return {
     connect: mockConnect,
     getMe: mockGetMe,
     downloadProfilePhoto: mockDownloadProfilePhoto,
     destroy: mockDestroy,
-  });
+  }; });
   return {
     mockGetMe,
     mockConnect,
@@ -27,10 +27,10 @@ const {
 vi.mock("telegram", () => ({
   TelegramClient: MockTelegramClient,
   Api: {},
-  Logger: vi.fn().mockReturnValue({}),
+  Logger: vi.fn().mockImplementation(function () { return {}; }),
 }));
 vi.mock("telegram/extensions/Logger", () => ({ LogLevel: { NONE: 0 } }));
-vi.mock("telegram/sessions", () => ({ StringSession: vi.fn().mockReturnValue({}) }));
+vi.mock("telegram/sessions", () => ({ StringSession: vi.fn().mockImplementation(function () { return {}; }) }));
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { checkAccountStatus } from "../auth/tgAuth";

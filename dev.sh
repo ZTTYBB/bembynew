@@ -48,11 +48,10 @@ fi
 
 # ── Dependencies ──────────────────────────────────────────────────────────────
 echo "Installing dependencies..."
-# utf-8-validate (optional ws perf addon) needs make to compile from source which
-# may not be available -- use --ignore-scripts and restore better-sqlite3's prebuilt
-(cd backend && npm install --ignore-scripts) || true
-(cd backend/node_modules/better-sqlite3 && node ../prebuild-install/bin.js 2>&1 || true)
-(cd frontend && npm install --no-audit) || true
+# Use the checked-in lockfiles and run native-addon installation normally.
+# An install failure must stop startup rather than leave a partially working app.
+(cd backend && npm ci) || exit 1
+(cd frontend && npm ci) || exit 1
 
 # ── Cleanup on exit ───────────────────────────────────────────────────────────
 BACKEND_PID=""

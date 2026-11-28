@@ -175,7 +175,11 @@ export function ticketAllowsUrl(ticket: WebviewTicket, url: string): boolean {
   } catch {
     return false;
   }
-  if (!/^https?:$/i.test(parsed.protocol)) return false;
+  if (!/^https?:$/i.test(parsed.protocol) || parsed.username || parsed.password) return false;
   if (parsed.origin === ticket.origin) return true;
-  return sameParty(parsed.hostname, registrableDomain(ticket.host));
+  const origin = new URL(ticket.origin);
+  const info = domainInfo(ticket.host);
+  if (!info.domain || !(info.isIcann || info.isPrivate)) return false;
+  if (parsed.protocol !== origin.protocol || parsed.port !== origin.port) return false;
+  return sameParty(parsed.hostname, info.domain);
 }

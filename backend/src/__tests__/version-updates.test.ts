@@ -9,9 +9,9 @@ vi.mock("../db/database", () => ({
   },
 }));
 
-import { describe, it, expect, vi } from "vitest";
-import { compareVersions } from "../version";
-import { matchesChannel, pickNewerRelease } from "../routes/updates";
+import { afterEach, describe, it, expect, vi } from "vitest";
+import { compareVersions, isValidVersion } from "../version";
+import { matchesChannel, pickNewerRelease, requestWithDeadline } from "../routes/updates";
 
 describe("compareVersions", () => {
   it("orders by major, minor then patch", () => {
@@ -44,6 +44,52 @@ describe("compareVersions", () => {
   it("tolerates missing segments", () => {
     expect(compareVersions("1.2", "1.2.0")).toBe(0);
     expect(compareVersions("1", "1.0.1")).toBeLessThan(0);
+  });
+});
+
+describe("version ordering regressions", () => {
+  it.each([
+    ["1.2.0-beta.10", "1.2.0-beta.2", 1],
+    ["dev-v1.0.0-2", "dev-v1.0.0-10", -1],
+    ["dev-v1.1.0-1", "dev-v1.0.99-900", 1],
+    ["1.0.0-alpha.1", "1.0.0-alpha.beta", -1],
+    ["1.0.0-beta", "1.0.0-beta.1", -1],
+    ["1.0.0-rc.1", "1.0.0", -1],
+    ["1.2.3+build.10", "1.2.3+build.2", 0],
+  ])("orders %s and %s numerically", (left, right, expected) => {
+    expect(compareVersions(left, right)).toBe(expected);
+    expect(compareVersions(right, left)).toBe(expected === 0 ? 0 : -expected);
+  });
+  it.each(["garbage", "v01.2.3", "1.2.3-beta.02", "dev-v1.2.3-01", "", "1.2.3-"])("rejects invalid version %s", (value) => {
+    expect(isValidVersion(value)).toBe(false);
+    expect(compareVersions(value, "1.0.0")).toBe(0);
+    expect(matchesChannel(value, "stable")).toBe(false);
+    expect(matchesChannel(value, "beta")).toBe(false);
+    expect(matchesChannel(value, "dev")).toBe(false);
+  });
+});
+
+describe("request deadlines", () => {
+  afterEach(() => vi.useRealTimers());
+  it("cancels a request when reading its response body exceeds the deadline", async () => {
+    vi.useFakeTimers();
+    let signal: AbortSignal | undefined;
+    const pending = requestWithDeadline(async (activeSignal) => {
+      signal = activeSignal;
+      await Promise.resolve(); // headers arrived; the body stalls
+      return new Promise<never>(() => {});
+    }, 100, "fixture timed out");
+    const assertion = expect(pending).rejects.toThrow("fixture timed out");
+    await vi.advanceTimersByTimeAsync(100);
+    await assertion;
+    expect(signal?.aborted).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+  it("clears deadlines on success and error", async () => {
+    vi.useFakeTimers();
+    await expect(requestWithDeadline(async () => 42, 100, "late")).resolves.toBe(42);
+    await expect(requestWithDeadline(async () => { throw new Error("fixture error"); }, 100, "late")).rejects.toThrow("fixture error");
+    expect(vi.getTimerCount()).toBe(0);
   });
 });
 

@@ -6,23 +6,23 @@ const { mockConnect, mockSendCode, mockDestroy, MockTelegramClient } = vi.hoiste
   const mockConnect    = vi.fn().mockResolvedValue(undefined);
   const mockSendCode   = vi.fn().mockResolvedValue({ phoneCodeHash: 'hash123' });
   const mockDestroy    = vi.fn().mockResolvedValue(undefined);
-  const MockTelegramClient = vi.fn().mockReturnValue({
+  const MockTelegramClient = vi.fn().mockImplementation(function () { return {
     connect: mockConnect,
     sendCode: mockSendCode,
     destroy: mockDestroy,
     session: { save: vi.fn().mockReturnValue('') },
-  });
+  }; });
   return { mockConnect, mockSendCode, mockDestroy, MockTelegramClient };
 });
 
 vi.mock('telegram', () => ({
   TelegramClient: MockTelegramClient,
   Api: {},
-  Logger: vi.fn().mockReturnValue({}),
+  Logger: vi.fn().mockImplementation(function () { return {}; }),
 }));
 
 vi.mock('telegram/sessions', () => ({
-  StringSession: vi.fn().mockReturnValue({}),
+  StringSession: vi.fn().mockImplementation(function () { return {}; }),
 }));
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';

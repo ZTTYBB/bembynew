@@ -121,12 +121,15 @@ describe("restart recovery through scheduler, managed executor and batch ownersh
 
   it("never replays an old unselected scheduled job", async () => {
     const id = job(false);
-    dispatching(id);
+    const previous = dispatching(id);
     const oldLog = interrupted(id);
     startScheduler();
     await tick(60_000);
     expect(runJob).not.toHaveBeenCalled();
-    expect(new JobScheduleStore(testDb).get(id)?.state).toBe("interrupted");
+    const next = new JobScheduleStore(testDb).get(id)!;
+    expect(next).toMatchObject({ state: "pending", origin: "auto", pinned: false });
+    expect(Date.parse(next.nextRun)).toBeGreaterThan(Date.now());
+    expect(next.revision).toBeGreaterThan(previous.revision);
     expect(new JobRecoveryStore(testDb).get(oldLog)?.state).toBe("skipped");
     expect(log(oldLog).status).toBe("failed");
   });

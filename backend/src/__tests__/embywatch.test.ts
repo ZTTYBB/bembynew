@@ -639,7 +639,7 @@ describe('embywatch Sequence Play', () => {
       episodes: [ep('e1', 1), ep('e2', 2), ep('e3', 3)],
     });
 
-    const result = await runEmbywatch('https://emby.example.com', seqConfig);
+    const result = await runEmbywatch('https://emby.example.com', { ...seqConfig, maxEpisodesPerRun: 3 });
 
     expect(result.sequencePlay).toBe(true);
     // playDuration 5s over 1s episodes: e1, e2, e3 all finish (series ends at e3)
@@ -662,6 +662,20 @@ describe('embywatch Sequence Play', () => {
       c => typeof c[0] === 'string' && c[0].includes('/Items/Resume'),
     );
     expect(resumed).toBe(true);
+  });
+
+  it('limits sequential playback to two completed episodes by default', async () => {
+    routeSequence({
+      resume: [ep('e1', 1, { UserData: { PlaybackPositionTicks: 0 } })],
+      episodes: [ep('e1', 1), ep('e2', 2), ep('e3', 3)],
+    });
+    const result = await runEmbywatch('https://emby.example.com', seqConfig);
+    expect(result.episodesCompleted).toBe(2);
+    expect(result.episodes?.map(episode => episode.title)).toEqual(['Ep 1', 'Ep 2']);
+    expect(result.watchedSeconds).toBe(2);
+    const stopped = mockUndiciFetch.mock.calls.filter(call =>
+      typeof call[0] === 'string' && call[0].includes('/Sessions/Playing/Stopped'));
+    expect(stopped).toHaveLength(2);
   });
 
   it('falls back to Next Up when nothing is resuming', async () => {

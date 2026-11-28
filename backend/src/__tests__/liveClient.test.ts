@@ -49,7 +49,7 @@ const {
     getInputEntity:  vi.fn().mockResolvedValue({}),
   };
 
-  const MockTelegramClient = vi.fn().mockReturnValue(mockClientInstance);
+  const MockTelegramClient = vi.fn().mockImplementation(function () { return mockClientInstance; });
 
   return {
     MockUser, MockChat, MockChannel,
@@ -76,31 +76,31 @@ vi.mock('telegram', () => ({
     Document:            MockDocument,
     ReplyInlineMarkup:   MockReplyInlineMarkup,
     contacts: {
-      GetContacts:    vi.fn().mockImplementation((d: any) => d),
-      ImportContacts: vi.fn().mockImplementation((d: any) => d),
-      Search:         vi.fn().mockImplementation((d: any) => d),
+      GetContacts:    vi.fn().mockImplementation(function (d: any) { return d; }),
+      ImportContacts: vi.fn().mockImplementation(function (d: any) { return d; }),
+      Search:         vi.fn().mockImplementation(function (d: any) { return d; }),
     },
     messages: {
-      SearchGlobal:     vi.fn().mockImplementation((d: any) => d),
+      SearchGlobal:     vi.fn().mockImplementation(function (d: any) { return d; }),
       // Tagged so mockInvoke routing can tell the two hash requests apart
-      CheckChatInvite:  vi.fn().mockImplementation((d: any) => ({ checkHash: d.hash })),
-      ImportChatInvite: vi.fn().mockImplementation((d: any) => ({ importHash: d.hash })),
+      CheckChatInvite:  vi.fn().mockImplementation(function (d: any) { return ({ checkHash: d.hash }); }),
+      ImportChatInvite: vi.fn().mockImplementation(function (d: any) { return ({ importHash: d.hash }); }),
     },
     channels: {
-      JoinChannel: vi.fn().mockImplementation((d: any) => ({ joinChannel: d.channel })),
+      JoinChannel: vi.fn().mockImplementation(function (d: any) { return ({ joinChannel: d.channel }); }),
     },
     ChatInvite:        MockChatInvite,
     ChatInviteAlready: MockChatInviteAlready,
     ChatInvitePeek:    MockChatInvitePeek,
-    InputChannelFromMessage: vi.fn().mockImplementation((d: any) => ({ fromMessage: true, ...d })),
-    InputMessagesFilterEmpty: vi.fn().mockImplementation(() => ({})),
-    InputPeerEmpty:           vi.fn().mockImplementation(() => ({})),
-    InputPhoneContact: vi.fn().mockImplementation((d: any) => d),
+    InputChannelFromMessage: vi.fn().mockImplementation(function (d: any) { return ({ fromMessage: true, ...d }); }),
+    InputMessagesFilterEmpty: vi.fn().mockImplementation(function () { return ({}); }),
+    InputPeerEmpty:           vi.fn().mockImplementation(function () { return ({}); }),
+    InputPhoneContact: vi.fn().mockImplementation(function (d: any) { return d; }),
     updates: {
-      GetState: vi.fn().mockImplementation((d: any) => d),
+      GetState: vi.fn().mockImplementation(function (d: any) { return d; }),
     },
   },
-  Logger: vi.fn().mockReturnValue({}),
+  Logger: vi.fn().mockImplementation(function () { return {}; }),
 }));
 
 vi.mock('telegram/extensions/Logger', () => ({
@@ -108,12 +108,12 @@ vi.mock('telegram/extensions/Logger', () => ({
 }));
 
 vi.mock('telegram/sessions', () => ({
-  StringSession: vi.fn().mockReturnValue({}),
+  StringSession: vi.fn().mockImplementation(function () { return {}; }),
 }));
 
 vi.mock('telegram/events', () => ({
-  NewMessage: vi.fn().mockReturnValue({}),
-  Raw:        vi.fn().mockReturnValue({}),
+  NewMessage: vi.fn().mockImplementation(function () { return {}; }),
+  Raw:        vi.fn().mockImplementation(function () { return {}; }),
 }));
 
 vi.mock('../db/database', () => ({

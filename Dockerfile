@@ -1,27 +1,27 @@
 # ── Stage 1: Build frontend ────────────────────────────────────────────────────
-FROM node:22-alpine AS frontend-builder
+FROM node:22.23.5-alpine AS frontend-builder
 WORKDIR /frontend
 COPY frontend/package*.json ./
-RUN npm ci
+RUN npm install --global npm@11.12.1 && npm ci
 COPY frontend/ ./
 RUN npm run build
 
 # ── Stage 2: Build backend + compile native addons + prune to prod deps ────────
 # Debian rather than Alpine: the native addon has to be built against the same libc
 # the production stage runs, and that stage needs glibc for the browser (see below).
-FROM node:22-bookworm-slim AS backend-builder
+FROM node:22.23.5-bookworm-slim AS backend-builder
 WORKDIR /app
 # python3/make/g++ required to compile better-sqlite3 native addon
 RUN apt-get update \
  && apt-get install -y --no-install-recommends python3 make g++ \
  && rm -rf /var/lib/apt/lists/*
 COPY backend/package*.json ./
-RUN npm ci
+RUN npm install --global npm@11.12.1 && npm ci
 COPY backend/ ./
 RUN npm run build && npm prune --omit=dev
 
 # ── Stage 3: Production image ──────────────────────────────────────────────────
-FROM node:22-bookworm-slim AS production
+FROM node:22.23.5-bookworm-slim AS production
 WORKDIR /app
 
 ENV NODE_ENV=production
