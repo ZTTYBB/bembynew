@@ -4,6 +4,7 @@ import { runJob, type JobDetailLog } from "./runner";
 import { registerJob, unregisterJob, registerLiveDetail, clearLiveDetail, cancelJob } from "./cancellation";
 import { notifyJobEvent, buildFailureMessage, buildSuccessMessage } from "./notify";
 import { collectRunWarnings, completedMessage } from "./runWarnings";
+import { safelyRecordRetention } from "./retention";
 import { positiveEnvNumber } from "../util/env";
 import { settleQuietly } from "../util/timeout";
 import { JobRecoveryStore, type RecoveryOwner } from "../db/jobRecovery";
@@ -221,13 +222,14 @@ export function getExclusiveConflict(jobId: number): ExecutionInfo | null {
   return conflict ? info(conflict) : null;
 }
 
-function notify(event: "success" | "failed", job: Job, account: TgAccount | null, message: string): void {
+function notify(event: "success" | "failed", job: Job, account: TgAccount | null, message: string, logId: number | null, needsAttention = false): void {
+  const body = needsAttention
+    ? `Bemby 任务执行完成，业务结果需要核对\n任务：${job.name}\n类型：${job.jobType}\n结果：${message}\n日志：#${logId}\n请先查看证据，再决定是否重新执行。`
+    : event === "success"
+      ? buildSuccessMessage(job.name, job.jobType) + (message !== "Completed" ? `\n结果：${message}` : "")
+      : buildFailureMessage(job.name, job.jobType, message);
   void Promise.resolve().then(() => notifyJobEvent(
-    event,
-    event === "success"
-      ? buildSuccessMessage(job.name, job.jobType)
-      : buildFailureMessage(job.name, job.jobType, message),
-    account,
+    needsAttention ? "failed" : event, body, account, undefined, { jobId: job.id, logId, attention: needsAttention },
   )).catch((error) => console.warn("[execution] notification failed:", error));
 }
 
@@ -316,7 +318,9 @@ async function perform(entry: Entry): Promise<ExecutionResult> {
         WHERE id = ?
       `).run(ranAt, ranAt, entry.jobId);
     })();
-    notify("success", job, account, message);
+    const retention = safelyRecordRetention(job, entry.logId!, details, false, db);
+    const needsAttention = retention != null && ["insufficient", "unconfirmed", "failed"].includes(retention.status);
+    notify("success", job, account, retention ? `${retention.summary}${warnings.length ? ` · ${warnings.join("; ")}` : ""}` : message, entry.logId, needsAttention);
     result = { status: "success", logId: entry.logId, message };
   } catch (error) {
     const message = entry.timedOut
@@ -336,7 +340,16 @@ async function perform(entry: Entry): Promise<ExecutionResult> {
       db.prepare("UPDATE job_logs SET status = 'failed', message = ?, detail = ? WHERE id = ?")
         .run(result.message, persistedDetails, entry.logId);
     }
-    if (job && !cancelled) notify("failed", job, account, message);
+    if (job && !cancelled) {
+      if (entry.logId != null) {
+        // A failing check-in attaches its transcript log to the thrown error and
+        // never reaches the success path, so collect it before assessing.
+        const failedLog = (error as { log?: unknown } | null)?.log;
+        if (failedLog && typeof failedLog === "object") details.push(failedLog as JobDetailLog);
+        safelyRecordRetention(job, entry.logId, details, true, db);
+      }
+      notify("failed", job, account, message, entry.logId);
+    }
   } finally {
     if (watchdog) clearTimeout(watchdog);
     // Bounded cleanup wait: a wedged run must not block the queue and scheduler slot forever

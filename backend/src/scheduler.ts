@@ -18,6 +18,8 @@ import { toMinutes, pickNextRun, pickSameDayRetry } from "./scheduler-utils";
 import { JobScheduleStore, scheduleInstant, type JobSchedule } from "./db/jobSchedules";
 import { JobRecoveryStore } from "./db/jobRecovery";
 import { removeLogShots, sweepOrphanedLogShots, startLogShotMigration } from "./jobs/logShots";
+import { syncJobAttention } from "./jobs/retention";
+import { notificationDeliveryStore } from "./db/notificationDeliveries";
 
 export { getMaxConcurrentJobs } from "./jobs/execution";
 
@@ -377,7 +379,9 @@ export function loadEligibleJobs(): Array<{
             } as TgAccount;
           })()
         : null,
-  }));
+  })).filter(({ job, account }) => job.jobType !== "checkin" || Boolean(
+    account?.sessionString && account.apiId && account.apiHash && account.authStatus === "authenticated",
+  ));
 }
 
 export async function executeJob(
@@ -554,6 +558,8 @@ function scheduleOne(
 }
 
 function refreshJobs(): void {
+  try { syncJobAttention(); }
+  catch (error) { console.warn("[scheduler] attention record unavailable:", error instanceof Error ? error.message : "storage unavailable"); }
   const eligible = loadEligibleJobs();
   const eligibleIds = new Set(eligible.map((e) => e.job.id));
 
@@ -717,6 +723,12 @@ export function purgeOldLogs(): void {
     .prepare(`DELETE FROM job_logs WHERE ran_at < ? AND status != 'running'${protectRecovery}`)
     .run(cutoff);
   for (const row of oldRows) removeLogShots(Number(row.id));
+  try {
+    const pruned = notificationDeliveryStore(db).pruneBefore(cutoff);
+    if (pruned > 0) console.log(`[scheduler] Purged ${pruned} notification receipt(s) older than ${days} day(s)`);
+  } catch (error) {
+    console.warn("[scheduler] could not prune notification receipts:", error instanceof Error ? error.message : error);
+  }
   const ids = liveLogIds();
   if (ids) sweepOrphanedLogShots(ids);
   if (changes > 0) {

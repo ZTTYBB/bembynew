@@ -5,6 +5,9 @@ import {
 } from '../scheduler';
 import { cancelManagedJob, getExecutionStatus } from '../jobs/execution';
 import { memoryReport } from '../monitor/memory';
+import { retentionSnapshot } from '../jobs/retention';
+import { listNotificationDeliveries, retryNotificationDelivery } from '../jobs/notify';
+import { NotificationRetryRejected } from '../db/notificationDeliveries';
 
 const router = Router();
 export type ScheduleBody = { nextRun: string; timezone?: string; pinned?: boolean; expectedRevision?: number };
@@ -89,6 +92,39 @@ router.post('/shuffle', (req, res) => {
     res.json(shuffleSchedules(date as string | undefined));
   } catch (error) {
     res.status(400).json({ error: error instanceof Error ? error.message : String(error) });
+  }
+});
+
+router.get('/retention', (_req, res) => {
+  try { res.json({ items: retentionSnapshot() }); }
+  catch { res.status(500).json({ error: 'Unable to load task confirmation evidence' }); }
+});
+
+router.get('/notifications', (req, res) => {
+  const limit = req.query.limit === undefined ? 20 : Number(req.query.limit);
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
+    res.status(400).json({ error: 'limit must be between 1 and 100' }); return;
+  }
+  try { res.json({ items: listNotificationDeliveries(limit) }); }
+  catch { res.status(500).json({ error: 'Unable to load notification history' }); }
+});
+
+router.post('/notifications/:id/retry', async (req, res) => {
+  const id = validJobId(req.params.id);
+  if (id === null) { res.status(400).json({ error: 'Invalid notification id' }); return; }
+  try {
+    const delivery = await retryNotificationDelivery(id);
+    if (!delivery) { res.status(404).json({ error: 'Notification not found' }); return; }
+    res.json(delivery);
+  } catch (error) {
+    if (error instanceof NotificationRetryRejected) {
+      res.status(409).json({ error: error.message });
+      return;
+    }
+    // Storage faults are not the user's policy problem: tell them to retry later
+    // instead of implying that their cooldown or attempt limit is at fault.
+    console.error('[status] notification retry failed:', error instanceof Error ? error.message : error);
+    res.status(500).json({ error: '通知重试暂时失败，请稍后再试' });
   }
 });
 

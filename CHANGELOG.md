@@ -4,6 +4,32 @@ All notable changes to Bemby are documented here.
 
 ---
 
+## v1.0.17
+
+新增签到与观看业务确认证据体系、通知送达追踪与安全重发机制，以及全新「工作台 / 经典」双模式任务运维界面。
+
+Adds business-level check-in and Emby watch evidence classification, durable notification delivery receipts with manual retry, blocked-account attention tracking, and the new Workbench / Classic task operations UI.
+
+### 中文
+
+**核心功能与架构升级**
+
+- **业务级签到与观看确认证据** -- 新增 [watchEvidence.ts](backend/src/jobs/watchEvidence.ts)、[retention.ts](backend/src/jobs/retention.ts) 与 [checkin.ts](backend/src/jobs/checkin.ts) 证据分类器，区分“任务进程完成”与“业务确实签到成功/观看达标”，记录签到回复摘录、命中规则与消息 ID，以及 Emby 播放心跳/拉流字节/停止原因统计；对结果不足或待核验的运行发出带 `attention` 的提醒。
+- **通知送达回执与安全重试** -- 新增 [notificationDeliveries.ts](backend/src/db/notificationDeliveries.ts) 加密保存通知接收目标与正文，支持 `GET /api/status/retention`、`GET /api/status/notifications` 与 `POST /api/status/notifications/:id/retry`（带 30 秒冷却与最多 5 次重试保护）；同时在日志清理中联动清理过期通知回执。
+- **调度资格前置校验与异常跟踪** -- [scheduler.ts](backend/src/scheduler.ts) 过滤缺少可用凭据/未认证会话的签到任务并自动同步 `job_attention` 阻塞状态，[outcome.ts](backend/src/jobs/outcome.ts) 同步联动人工改判与保留确认结果区分。
+- **全新任务工作台（默认）与经典模式切换** -- 新增 [JobsWorkbench.vue](frontend/src/components/JobsWorkbench.vue)、[RetentionPanel.vue](frontend/src/components/RetentionPanel.vue)、[useInterfaceMode.ts](frontend/src/composables/useInterfaceMode.ts)、[retention.ts](frontend/src/api/retention.ts) 与 [retentionLabels.ts](frontend/src/utils/retentionLabels.ts)，支持侧边栏及任务页一键切换「工作台 / 经典」布局、详情抽屉查看业务证据与通知重发。
+
+### English
+
+**Features & Architecture**
+
+- **Check-in & watch business confirmation evidence** -- Adds [watchEvidence.ts](backend/src/jobs/watchEvidence.ts), [retention.ts](backend/src/jobs/retention.ts), and `classifyCheckinEvidence` in [checkin.ts](backend/src/jobs/checkin.ts) to record sanitized reply excerpts, matched rules, message IDs, heartbeat counts, streamed bytes, and stop reasons separately from worker exit status.
+- **Notification delivery receipts & safe manual retry** -- Adds [notificationDeliveries.ts](backend/src/db/notificationDeliveries.ts) storing encrypted recipient/body receipts with cooldown and attempt caps exposed via `/api/status/retention`, `/api/status/notifications`, and `/api/status/notifications/:id/retry`.
+- **Execution eligibility & job attention sync** -- [scheduler.ts](backend/src/scheduler.ts) filters unauthenticated/credential-less check-in jobs from queueing and tracks recoverable blockers via `job_attention`.
+- **Workbench & Classic interface modes** -- Adds [JobsWorkbench.vue](frontend/src/components/JobsWorkbench.vue), [RetentionPanel.vue](frontend/src/components/RetentionPanel.vue), and [useInterfaceMode.ts](frontend/src/composables/useInterfaceMode.ts) providing a modern light Workbench default view with evidence inspection drawer and one-click toggle back to Classic tables.
+
+---
+
 ## v1.0.16
 
 安全加固与工程链路升级：强化 Webview SSRF 重定向与多租户子域隔离、传输背压与超时限制、严格 SemVer 比较、固定 Node `22.23.5` + `npm@11.12.1`、新增发布前自动校验工作流（`validate.yml`），并升级 Vitest 5 测试套件。

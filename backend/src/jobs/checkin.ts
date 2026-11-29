@@ -20,7 +20,18 @@ import { escapeHtml, safeHref } from '../tg/htmlEscape';
 import { cfProxyCandidatesFor, rememberCfProxy } from '../tg/proxyProviders';
 import { CONNECT_TIMEOUT_MS, settleQuietly, withTimeout } from '../util/timeout';
 
+export type CheckinEvidence = {
+  status: 'confirmed' | 'already_confirmed' | 'unconfirmed' | 'failed';
+  source: 'configured_rule' | 'bot_reply' | 'callback' | 'none';
+  reason: string;
+  observedAt: string;
+  messageIds?: number[];
+  matchedRule?: string;
+  excerpt?: string;
+};
+
 export type CheckinAttemptLog = {
+  confirmation?: CheckinEvidence;
   attempt: number;
   commandSent: string;
   hasMedia: boolean;
@@ -121,14 +132,102 @@ export function matchesDirectCheckinText(
   return null;
 }
 
+export type CheckinEvidenceObservation = {
+  text: string;
+  source: 'bot_reply' | 'callback' | 'none';
+  messageIds?: number[];
+};
+
+type CheckinEvidenceOptions = {
+  cfChallenge?: boolean;
+  successContains?: string;
+  failContains?: string;
+  secretValues?: readonly string[];
+};
+
+function sanitizeEvidenceExcerpt(value: string, secretValues: readonly string[] = []): string | undefined {
+  for (const secret of secretValues) {
+    if (secret) value = value.split(secret).join('[redacted]');
+  }
+  const excerpt = htmlToText(value)
+    .replace(/(?:tgWebAppData|tgWebAppStartParam|initData)\s*[=:]\s*[^\s]+/gi, '[redacted]')
+    .replace(/\b(authorization|api[_ -]?hash|session[_ -]?string|password|token|secret)\s*[:=]\s*["']?[^,\s;"']+/gi, '$1=[redacted]')
+    .replace(/\bBearer\s+\S+/gi, 'Bearer [redacted]')
+    .replace(/https?:\/\/\S+/gi, '[URL]')
+    .replace(/[\u0000-\u001f\u007f]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 200);
+  return excerpt || undefined;
+}
+
+/** Classify only known business evidence; a button click or generic ACK is not proof. */
+export function classifyCheckinEvidence(
+  observations: readonly CheckinEvidenceObservation[],
+  options: CheckinEvidenceOptions = {},
+): CheckinEvidence {
+  const joined = observations.map((item) => item.text).filter(Boolean).join('\n');
+  let status: CheckinEvidence['status'] = 'unconfirmed';
+  let source: CheckinEvidence['source'] = [...observations].reverse()
+    .find((item) => item.text.trim() || item.messageIds?.length)?.source ?? 'none';
+  let reason = options.successContains
+    ? 'Configured success rule was not observed.'
+    : 'No explicit check-in confirmation was observed.';
+  let matchedRule: string | undefined;
+
+  if (options.failContains && joined.includes(options.failContains)) {
+    status = 'failed';
+    source = 'configured_rule';
+    reason = 'Configured failure rule matched.';
+    matchedRule = 'failContains';
+  } else if (options.successContains && joined.includes(options.successContains)) {
+    status = 'confirmed';
+    source = 'configured_rule';
+    reason = 'Configured success rule matched.';
+    matchedRule = 'successContains';
+  } else {
+    const matching = [...observations].reverse().find((item) => {
+      if (item.source === 'none' || DIRECT_CHECKIN_NEGATIVE_RE.test(item.text)) return false;
+      const kind = matchesDirectCheckinText(item.text, { cfChallenge: options.cfChallenge });
+      return kind === 'already' || kind === 'direct_success';
+    });
+    if (matching) {
+      const kind = matchesDirectCheckinText(matching.text, { cfChallenge: options.cfChallenge });
+      status = kind === 'already' ? 'already_confirmed' : 'confirmed';
+      reason = kind === 'already' ? 'Bot reported that check-in was already completed.' : 'Bot explicitly reported check-in success.';
+      source = matching.source;
+      matchedRule = kind === 'already' ? 'ALREADY_CHECKED_IN_RE' : 'DIRECT_CHECKIN_SUCCESS_RE';
+    }
+  }
+
+  const excerpt = sanitizeEvidenceExcerpt(joined, options.secretValues);
+  const messageIds = [...new Set(observations.flatMap((item) => item.messageIds ?? [])
+    .filter((id) => Number.isSafeInteger(id) && id > 0))].slice(0, 20);
+  return {
+    status,
+    source,
+    reason,
+    observedAt: new Date().toISOString(),
+    ...(messageIds.length ? { messageIds } : {}),
+    ...(matchedRule ? { matchedRule } : {}),
+    ...(excerpt ? { excerpt } : {}),
+  };
+}
+
 function tryDirectCheckinOutcome(
   commandText: string,
   log: CheckinAttemptLog,
   attemptStart: number,
-  options: { cfChallenge?: boolean; successContains?: string; failContains?: string },
+  options: CheckinEvidenceOptions,
+  context: { source?: 'bot_reply' | 'callback'; messageIds?: number[] } = {},
 ): boolean {
   const kind = matchesDirectCheckinText(commandText, options);
   if (!kind) return false;
+  log.confirmation = classifyCheckinEvidence([{
+    text: commandText,
+    source: context.source ?? 'bot_reply',
+    ...(context.messageIds?.length ? { messageIds: context.messageIds } : {}),
+  }], options);
   if (kind === 'fail') {
     throw new Error(`Reply indicates failure: "${options.failContains}" detected`);
   }
@@ -1131,6 +1230,16 @@ export async function runCheckin(
     commandResponseHtml: '', availableButtons: [] as string[][],
     replyTimeoutMs,
   };
+  const observations: CheckinEvidenceObservation[] = [];
+  const evidenceOptions = { cfChallenge, successContains, failContains, secretValues: [apiHash, sessionString] };
+  const observe = (text: string, source: CheckinEvidenceObservation['source'], messages: readonly { id?: number }[] = []) => {
+    observations.push({ text, source, messageIds: messages.map((message) => message.id).filter((id): id is number => Number.isSafeInteger(id) && (id ?? 0) > 0) });
+  };
+  const complete = (): CheckinAttemptLog => {
+    // Unknown business confirmation is metadata, never a reason to throw or resend.
+    log.confirmation = classifyCheckinEvidence(observations, evidenceOptions);
+    return log;
+  };
 
   const client = new TelegramClient(new StringSession(sessionString), apiId, apiHash, {
     connectionRetries: 5,
@@ -1251,9 +1360,10 @@ export async function runCheckin(
         log.availableButtons = parsed.buttons;
 
         const partialText = htmlToText(parsed.html || '');
-        if (tryDirectCheckinOutcome(partialText, log, attemptStart, { cfChallenge, successContains, failContains })) {
+        observe(partialText, 'bot_reply', err.partial);
+        if (tryDirectCheckinOutcome(partialText, log, attemptStart, evidenceOptions)) {
           console.log(`[checkin] Bot reply timed out waiting for buttons, matched direct outcome: "${partialText.slice(0, 80)}"`);
-          return log;
+          return complete();
         }
       }
 
@@ -1266,6 +1376,7 @@ export async function runCheckin(
           log.cfFromHistory = true;
           log.buttonClicked = standing.web.text;
           const cfRes = await openCheckinPage(await toOpenableUrl(standing.web, standing.msg));
+          observe(cfRes.text, 'none');
           let returnReplyText = '';
           if (cfRes.returnTgLink) {
             const returnParsed = parseTgReturnLink(cfRes.returnTgLink);
@@ -1276,6 +1387,7 @@ export async function runCheckin(
                 const returnReplyPromise = waitForBotReply(client, returnTarget, replyTimeoutMs, signal);
                 await client.sendMessage(returnTarget, { message: returnParsed.startCmd });
                 const returnMsgs = await returnReplyPromise;
+                observe('', 'bot_reply', returnMsgs);
                 if (returnMsgs.length) {
                   returnReplyText = htmlToText((await parseMessages(returnMsgs, client, signal)).html || '');
                 }
@@ -1287,9 +1399,10 @@ export async function runCheckin(
           if (!returnReplyText) {
             returnReplyText = await reclickCheckinButton(client, botUsername, log.buttonClicked ?? checkinButton, replyTimeoutMs, signal);
           }
+          observe(returnReplyText, 'bot_reply');
           assertOutcome(cfRes.text, returnReplyText);
           log.totalMs = Date.now() - attemptStart;
-          return log;
+          return complete();
         }
       }
       throw err;
@@ -1302,17 +1415,18 @@ export async function runCheckin(
     log.availableButtons = parsed.buttons;
 
     const commandText = htmlToText(parsed.html || '');
-    const directKind = matchesDirectCheckinText(commandText, { cfChallenge, successContains, failContains });
+    observe(commandText, 'bot_reply', messages);
+    const directKind = matchesDirectCheckinText(commandText, evidenceOptions);
     if (directKind === 'already' || directKind === 'direct_success') {
-      tryDirectCheckinOutcome(commandText, log, attemptStart, { cfChallenge, successContains, failContains });
+      tryDirectCheckinOutcome(commandText, log, attemptStart, evidenceOptions);
       console.log(`[checkin] Bot command reply already completed check-in (${directKind}): "${commandText.slice(0, 80)}"`);
-      return log;
+      return complete();
     }
 
     let buttonsMsg = [...messages].reverse().find(m => (m as any).replyMarkup instanceof Api.ReplyInlineMarkup);
-    if (!buttonsMsg && tryDirectCheckinOutcome(commandText, log, attemptStart, { cfChallenge, successContains, failContains })) {
+    if (!buttonsMsg && tryDirectCheckinOutcome(commandText, log, attemptStart, evidenceOptions)) {
       console.log(`[checkin] Bot replied without inline buttons, matched direct outcome: "${commandText.slice(0, 80)}"`);
-      return log;
+      return complete();
     }
     // Some bots keep the actionable menu on a pinned message and reply to the
     // command with plain text. Search that menu before declaring the reply
@@ -1342,8 +1456,8 @@ export async function runCheckin(
       }
     }
     if (!buttonsMsg) {
-      if (tryDirectCheckinOutcome(commandText, log, attemptStart, { cfChallenge, successContains, failContains })) {
-        return log;
+      if (tryDirectCheckinOutcome(commandText, log, attemptStart, evidenceOptions)) {
+        return complete();
       }
       throw new Error('No message with buttons received');
     }
@@ -1385,8 +1499,8 @@ export async function runCheckin(
       row.buttons.some((btn: any) => buttonMatches(btn, targetText, useExactMatch)),
     );
     if (!replyHasMatch) {
-      if (tryDirectCheckinOutcome(commandText, log, attemptStart, { cfChallenge, successContains, failContains })) {
-        return log;
+      if (tryDirectCheckinOutcome(commandText, log, attemptStart, evidenceOptions)) {
+        return complete();
       }
       const pinnedHit = await findPinnedButtonMessage(
         client,
@@ -1465,12 +1579,13 @@ export async function runCheckin(
           log.buttonClickMs = Date.now() - t_click;
           log.buttonClicked = btnText;
           if (answer?.message) log.callbackAnswer = answer.message;
+          observe(answer?.message ?? '', 'callback', [buttonsMsg]);
           console.log(`[checkin] callback answer: message="${answer?.message ?? ''}" url="${(answer as any)?.url ?? ''}" alert=${(answer as any)?.alert ?? false}`);
           clicked = true;
           if (answer?.message && ALREADY_CHECKED_IN_RE.test(answer.message)) {
             console.log(`[checkin] Callback toast indicates already checked in today: "${answer.message}"`);
             log.totalMs = Date.now() - attemptStart;
-            return log;
+            return complete();
           }
           // The bot may answer with a URL to open (a web checkin / CF page).
           if ((answer as any)?.url) urlToOpen = (answer as any).url as string;
@@ -1493,6 +1608,7 @@ export async function runCheckin(
           if (responseMsg && !signal?.aborted) {
             log.buttonResponseSource = respSrc;
             const bp = await parseMessages([responseMsg], client, signal);
+            observe(htmlToText(bp.html || ''), 'bot_reply', [responseMsg]);
             if (bp.html || bp.hasMedia) {
               log.buttonResponseHtml = bp.html || undefined;
               log.buttonResponseHasMedia = bp.hasMedia || undefined;
@@ -1502,7 +1618,7 @@ export async function runCheckin(
             if (ALREADY_CHECKED_IN_RE.test(htmlToText(bp.html || ''))) {
               console.log(`[checkin] Button response indicates already checked in today`);
               log.totalMs = Date.now() - attemptStart;
-              return log;
+              return complete();
             }
             // A follow-up URL / Mini App button (e.g. "我不是机器人") takes precedence
             // as the step that actually completes the checkin.
@@ -1527,6 +1643,7 @@ export async function runCheckin(
             }
             log.buttonResponseSource = 'edit';
             const bp = await parseMessages([fresh!], client, signal);
+            observe(htmlToText(bp.html || ''), 'bot_reply', [fresh!]);
             if (bp.html || bp.hasMedia) {
               log.buttonResponseHtml = bp.html || undefined;
               log.buttonResponseHasMedia = bp.hasMedia || undefined;
@@ -1543,11 +1660,11 @@ export async function runCheckin(
     const notFoundLabel = isAiBtn(checkinButton) ? `{aiBtn} -> "${targetText}"` : `"${checkinButton}"`;
     if (!clicked) {
       if (
-        tryDirectCheckinOutcome(commandText, log, attemptStart, { cfChallenge, successContains, failContains }) ||
+        tryDirectCheckinOutcome(commandText, log, attemptStart, evidenceOptions) ||
         (log.callbackAnswer &&
-          tryDirectCheckinOutcome(log.callbackAnswer, log, attemptStart, { cfChallenge, successContains, failContains }))
+          tryDirectCheckinOutcome(log.callbackAnswer, log, attemptStart, evidenceOptions))
       ) {
-        return log;
+        return complete();
       }
       throw new Error(`Button ${notFoundLabel} not found in bot reply`);
     }
@@ -1568,6 +1685,7 @@ export async function runCheckin(
     if (urlToOpen) {
       const cfRes = await openCheckinPage(urlToOpen);
       cfPageText = cfRes.text;
+      observe(cfPageText, 'none');
 
       // If the Mini App emitted a Telegram return link (e.g. /start <param>), send it to complete verification
       if (cfRes.returnTgLink) {
@@ -1579,6 +1697,7 @@ export async function runCheckin(
             const returnReplyPromise = waitForBotReply(client, returnTarget, replyTimeoutMs, signal);
             await client.sendMessage(returnTarget, { message: returnParsed.startCmd });
             const returnMsgs = await returnReplyPromise;
+            observe('', 'bot_reply', returnMsgs);
             if (returnMsgs.length) {
               reclickText = htmlToText((await parseMessages(returnMsgs, client, signal)).html || '');
             }
@@ -1595,11 +1714,14 @@ export async function runCheckin(
     }
 
     // Check success/fail text in callback answer, button response, CF page, or re-click
+    observe(reclickText, 'bot_reply');
     assertOutcome(log.callbackAnswer ?? '', htmlToText(log.buttonResponseHtml ?? ''), cfPageText, reclickText);
 
     log.totalMs = Date.now() - attemptStart;
-    return log;
+    return complete();
   } catch (err: any) {
+    const evidence = classifyCheckinEvidence(observations, evidenceOptions);
+    log.confirmation = { ...evidence, status: 'failed', reason: evidence.status === 'failed' ? evidence.reason : 'Check-in attempt failed.' };
     log.error = err?.message ?? String(err);
     log.errorName = err?.name ?? err?.constructor?.name;
     log.totalMs = Date.now() - attemptStart;

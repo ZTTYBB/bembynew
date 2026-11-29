@@ -202,7 +202,8 @@ describe("managed execution with real SQLite", () => {
     expect(log(id).source).toBe("manual");
     expect(testDb.prepare("SELECT last_success_at FROM jobs WHERE id = ?").get(id))
       .toEqual({ last_success_at: "2024-06-15T08:00:00.000Z" });
-    expect(notifyJobEvent).toHaveBeenCalledWith("success", "Success", null);
+    expect(notifyJobEvent).toHaveBeenCalledWith("success", "Success", null, undefined,
+      expect.objectContaining({ jobId: id, logId: log(id).id }));
   });
 
   it("cancels queued work through its signal without creating a log or executing it", async () => {

@@ -1,4 +1,5 @@
 import type { AdvancedAction, AutomationCondition, JsonValue } from "./jobs/automation";
+import type { PlaybackStats, WatchAssessment } from "./jobs/watchEvidence";
 
 export type AuthStatus =
   | "unauthenticated"
@@ -8,6 +9,27 @@ export type AuthStatus =
   | "session_expired";
 export type JobType = "checkin" | "embywatch" | "custom" | "autoreg";
 export type LogStatus = "success" | "failed" | "running";
+
+/** Business-level retention evidence is distinct from whether the worker exited cleanly. */
+export type CheckinConfirmation = {
+  status: "confirmed" | "already_confirmed" | "unconfirmed" | "failed";
+  source: "configured_rule" | "bot_reply" | "callback" | "none";
+  reason: string;
+  observedAt: string;
+  messageIds?: number[];
+  matchedRule?: string;
+  excerpt?: string;
+};
+
+export type RetentionStatus = "confirmed" | "already_confirmed" | "met" | "insufficient" | "unconfirmed" | "failed";
+export type RetentionAssessment = {
+  status: RetentionStatus;
+  summary: string;
+  recordedAt: string;
+  serverConfirmed: false;
+  evidence: unknown;
+};
+export type JobAttention = { code: string; message: string; action: string; firstSeen: string; lastSeen: string; resolvedAt: string | null };
 
 export type TgAppClient = {
   id: string;
@@ -826,6 +848,7 @@ export type RealWatchNote =
 
 // One played item within a run (a single episode/movie segment).
 export type EmbywatchEpisode = {
+  stats?: PlaybackStats;
   itemType: string;
   title: string;
   seriesName?: string;
@@ -843,6 +866,7 @@ export type EmbywatchEpisode = {
 };
 
 export type EmbywatchLog = EmbywatchEpisode & {
+  assessment?: WatchAssessment;
   error?: string;
   /**
    * Name of the proxy this run went out through, or "direct". Recorded so a

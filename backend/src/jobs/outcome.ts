@@ -92,6 +92,13 @@ export function markJobOutcome(
       `).run(logId, log.status, status, log.message, now);
       database.prepare("UPDATE job_logs SET status = ?, message = ? WHERE id = ?").run(status, message, logId);
     }
+    if (database.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='job_retention_results'").get()) {
+      database.prepare(`UPDATE job_retention_results SET status=?, summary=?, recorded_at=? WHERE log_id=?`).run(
+        status === 'failed' ? 'failed' : 'unconfirmed',
+        status === 'failed' ? '执行已由用户改判为失败，原证据仅供追溯' : '执行已由用户改判为成功，业务确认仍需核验',
+        now, logId,
+      );
+    }
     const retained = database.prepare(
       "SELECT ran_at AS value FROM job_logs WHERE job_id = ? AND status = 'success' ORDER BY julianday(ran_at) DESC, id DESC LIMIT 1",
     ).get(jobId) as { value: string } | undefined;

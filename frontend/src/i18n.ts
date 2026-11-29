@@ -25,6 +25,7 @@ const zh = {
     messenger: "消息",
     community: "交流群",
     updateAvailable: "有新版本可用，到「设置 → 更新」查看",
+    sectionAdvanced: "高级配置",
     logout: "退出登录",
   },
   common: {
@@ -519,6 +520,9 @@ const zh = {
   jobs: {
     title: "任务",
     addBtn: "添加任务",
+    modeLabel: "界面布局",
+    modeClassic: "经典",
+    modeWorkbench: "工作台",
     nextRuns: "下次计划运行",
     skipRunHint: "取消这次运行（任务本身保持启用，将在下一个可运行日重新排期）",
     nextUp: "即将运行",
@@ -1602,6 +1606,7 @@ const en: typeof zh = {
     messenger: "Messenger",
     community: "Community",
     updateAvailable: "A newer build is available — see Settings → Updates",
+    sectionAdvanced: "Advanced",
     logout: "Logout",
   },
   common: {
@@ -2108,6 +2113,9 @@ const en: typeof zh = {
   jobs: {
     title: "Jobs",
     addBtn: "Add Job",
+    modeLabel: "Layout",
+    modeClassic: "Classic",
+    modeWorkbench: "Workbench",
     nextRuns: "Next Scheduled Runs",
     skipRunHint: "Call off this run. The job stays enabled and is rescheduled for its next eligible day",
     nextUp: "Next up",

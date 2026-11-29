@@ -81,20 +81,24 @@ function insertAccount(
     name: string;
     authStatus: string;
     sessionString: string | null;
+    apiId: number;
+    apiHash: string;
     disabled: number;
   }> = {},
 ) {
   const { lastInsertRowid } = testDb
     .prepare(
       `
-    INSERT INTO tg_accounts (name, auth_status, session_string, disabled)
-    VALUES (?, ?, ?, ?)
+    INSERT INTO tg_accounts (name, auth_status, session_string, api_id, api_hash, disabled)
+    VALUES (?, ?, ?, ?, ?, ?)
   `,
     )
     .run(
       fields.name ?? "Acct",
       fields.authStatus ?? "authenticated",
       fields.sessionString !== undefined ? fields.sessionString : "sess",
+      fields.apiId ?? 12345,
+      fields.apiHash ?? "fixture-hash",
       fields.disabled ?? 0,
     );
   return testDb

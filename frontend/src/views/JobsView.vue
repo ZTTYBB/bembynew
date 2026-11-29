@@ -1,20 +1,31 @@
 <template>
   <div>
-    <div class="page-header">
-      <h2 class="page-title">{{ t('jobs.title') }}</h2>
-      <button class="btn btn-primary" @click="openAdd"><i class="fa-solid fa-plus"></i> {{ t('jobs.addBtn') }}</button>
+    <div class="page-header" :class="{ 'page-header-compact': interfaceMode !== 'classic' }">
+      <h2 v-if="interfaceMode === 'classic'" class="page-title">{{ t('jobs.title') }}</h2>
+      <div class="mode-switch" style="display:flex;gap:4px;margin-left:auto" role="group" :aria-label="t('jobs.modeLabel')">
+        <button
+          class="btn btn-sm" :class="interfaceMode === 'classic' ? 'btn-secondary' : 'btn-ghost'"
+          :aria-pressed="interfaceMode === 'classic'" @click="setInterfaceMode('classic')"
+        >{{ t('jobs.modeClassic') }}</button>
+        <button
+          class="btn btn-sm" :class="interfaceMode === 'workbench' ? 'btn-secondary' : 'btn-ghost'"
+          :aria-pressed="interfaceMode === 'workbench'" @click="setInterfaceMode('workbench')"
+        >{{ t('jobs.modeWorkbench') }}</button>
+      </div>
+      <button v-if="interfaceMode === 'classic'" class="btn btn-primary" @click="openAdd"><i class="fa-solid fa-plus"></i> {{ t('jobs.addBtn') }}</button>
     </div>
 
+    <RetentionPanel v-if="interfaceMode === 'classic'" @inspect="goToJobLogs" />
     <!-- Scheduler status; hidden when the operator moved it to its own menu entry -->
     <ScheduleList v-if="!scheduleSeparatePage" ref="scheduleListRef" collapsible @changed="loadJobs" />
     <TaskQueuePanel ref="taskQueueRef" @changed="loadJobs" />
-    <div v-if="listError" class="error-msg" role="alert">{{ listError }}</div>
+    <div v-if="listError && interfaceMode === 'classic'" class="error-msg" role="alert">{{ listError }}</div>
     <div v-if="outcomeWarning" class="error-msg" role="alert" style="display:flex;align-items:center;gap:8px">
       <span style="min-width:0;overflow-wrap:anywhere">{{ outcomeWarning }}</span>
       <button class="btn btn-ghost btn-icon" style="margin-left:auto;flex-shrink:0" :title="t('common.close')" :aria-label="t('common.close')" @click="outcomeWarning = ''"><i class="fa-solid fa-xmark"></i></button>
     </div>
 
-    <div class="card">
+    <div v-if="interfaceMode === 'classic'" class="card">
       <!-- Filters -->
       <div style="padding:12px 16px 0;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
         <button
@@ -40,12 +51,12 @@
         >
           <i class="fa-solid fa-clock-rotate-left"></i> {{ t('jobs.colLastSuccess') }}
         </button>
-        <button v-if="jobs.length" class="btn btn-sm btn-secondary" style="margin-left:auto" @click="toggleAllJobs">
+        <button v-if="jobs.length && interfaceMode === 'classic'" class="btn btn-sm btn-secondary" style="margin-left:auto" @click="toggleAllJobs">
           {{ allJobsSelected ? t('common.deselectAll') : t('common.selectAll') }}
         </button>
       </div>
       <!-- Bulk action bar -->
-      <div v-if="selectedJobIds.length" class="bulk-bar">
+      <div v-if="selectedJobIds.length && interfaceMode === 'classic'" class="bulk-bar">
         <span class="bulk-count">{{ t('jobs.selectedCount').replace('{n}', String(selectedJobIds.length)) }}</span>
         <button class="btn btn-sm btn-success" @click="showBulkRunModal = true"><i class="fa-solid fa-play"></i> {{ t('jobs.bulkRun').replace('{n}', String(selectedJobIds.length)) }}</button>
         <button class="btn btn-sm btn-secondary" @click="bulkEnableJobs"><i class="fa-solid fa-circle-check"></i> {{ t('jobs.bulkEnable').replace('{n}', String(selectedJobIds.length)) }}</button>
@@ -133,6 +144,19 @@
           </tbody>
         </table>
       </div>
+    </div>
+
+    <JobsWorkbench
+      v-if="interfaceMode !== 'classic'"
+      :jobs="jobs" :accounts="accounts" :total="total"
+      :loading="listLoading" :error="listError"
+      @add="openAddKind" @edit="openEdit" @run="runNow" @logs="goToJobLogs" @toggle="toggleEnabled"
+    />
+    <div v-if="interfaceMode !== 'classic'" class="card" style="margin-top:12px">
+      <PaginationBar
+        :page="page" :page-size="pageSize" :total="total"
+        @update:page="onPageChange" @update:page-size="onPageSizeChange"
+      />
     </div>
 
     <!-- Add / Edit modal -->
@@ -1460,6 +1484,9 @@ import { usePersistedRef } from '../composables/usePersistedRef';
 import { formatAccountLabel, loadAccountDisplaySetting } from '../composables/accountDisplay';
 import { loadSchedulePageSetting, scheduleSeparatePage } from '../composables/schedulePage';
 import ScheduleList from '../components/ScheduleList.vue';
+import RetentionPanel from '../components/RetentionPanel.vue';
+import JobsWorkbench from '../components/JobsWorkbench.vue';
+import { useInterfaceMode } from '../composables/useInterfaceMode';
 import { debounce } from '../composables/useDebounce';
 import PaginationBar from '../components/PaginationBar.vue';
 import WebStepsEditor from '../components/WebStepsEditor.vue';
@@ -1544,6 +1571,8 @@ const proxiesList = computed<Array<{ id: string; name: string }>>(() => {
   try { return JSON.parse(settings.value?.proxies ?? '[]'); } catch { return []; }
 });
 const running = ref(new Set<number>());
+const { interfaceMode, setInterfaceMode } = useInterfaceMode();
+const listLoading = ref(false);
 
 const page = ref(1);
 const total = ref(0);
@@ -1659,7 +1688,8 @@ function jobTypeBadge(type: string) {
 const pollTimers = new Map<number, ReturnType<typeof setTimeout>>();
 const listError = ref('');
 const jobsRequest = createLatestRequest({
-  onStart: () => { listError.value = ''; },
+  onStart: () => { listError.value = ''; listLoading.value = true; },
+  onFinish: () => { listLoading.value = false; },
   onError: (error: any) => { listError.value = error.response?.data?.error ?? t('common.loadFailed'); },
 });
 const accountRequest = createLatestRequest();
@@ -2225,6 +2255,12 @@ function fmtSince(iso: string) {
   const years = Math.floor(months / 12);
   const remMonths = months % 12;
   return remMonths ? ago(unit(years, 'year'), unit(remMonths, 'month')) : ago(unit(years, 'year'));
+}
+
+function openAddKind(kind: 'checkin' | 'embywatch') {
+  openAdd();
+  form.jobType = kind;
+  onJobTypeChange();
 }
 
 function openAdd() {
@@ -3114,6 +3150,7 @@ async function enqueueSelectedJobs() {
 }
 
 async function runNow(id: number) {
+  if (running.value.has(id)) return;
   running.value.add(id);
   running.value = new Set(running.value);
   try {

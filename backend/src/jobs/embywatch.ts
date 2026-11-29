@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { db } from '../db/database';
 import type { EmbywatchConfig, EmbywatchEpisode, EmbywatchLog, RealWatchNote } from '../types';
 import { expandCommand } from './checkin';
+import { assessWatchEvidence, emptyPlaybackStats, sumPlaybackStats, type PlaybackStats, type WatchStopReason } from './watchEvidence';
 import {
   hasEmbyDuration,
   resolveEmbyDefaultPlayDuration,
@@ -1007,7 +1008,7 @@ async function playSegment(
   seg: Segment,
   startSeconds: number,
   watchSeconds: number,
-): Promise<{ streamedBytes: number; note?: RealWatchNote; transcoded?: boolean }> {
+): Promise<{ streamedBytes: number; note?: RealWatchNote; transcoded?: boolean; stats: PlaybackStats }> {
   const { itemId, mediaSourceId } = seg;
   const startTicks = startSeconds * TICKS_PER_SECOND;
 
@@ -1049,6 +1050,7 @@ async function playSegment(
   // in step with the reported position. When nothing is servable we record why,
   // so the log explains itself instead of just reporting 0 bytes.
   let streamedBytes = 0;
+  const stats = emptyPlaybackStats();
   let streamer: Streamer | undefined;
   let note: RealWatchNote | undefined;
   if (ctx.realWatch) {
@@ -1080,6 +1082,7 @@ async function playSegment(
             })
             .catch(e => {
               if (ctx.signal?.aborted) return; // cancellation surfaces via sleep
+              stats.streamChunksFailed++;
               console.warn(
                 '[embywatch] Real Watch stream chunk failed:',
                 safeEmbyError(e, credentialSecrets(ctx.proxyUrl, ctx.token)),
@@ -1103,8 +1106,10 @@ async function playSegment(
             IsPaused: false,
           },
         });
+        stats.progressReportsSucceeded++;
       } catch (err) {
         if (ctx.signal?.aborted) throw err;
+        stats.progressReportsFailed++;
         console.warn(
           '[embywatch] Progress report failed (non-fatal):',
           safeEmbyError(err, credentialSecrets(ctx.proxyUrl, ctx.token)),
@@ -1123,7 +1128,7 @@ async function playSegment(
   // A resolved stream that yielded nothing means every ranged read failed.
   if (ctx.realWatch && !note && streamedBytes === 0) note = 'stream-failed';
 
-  return { streamedBytes, note, transcoded: streamer?.transcoding };
+  return { streamedBytes, note, transcoded: streamer?.transcoding, stats };
 }
 
 // The Stopped report deliberately ignores the job's cancel signal — it is the
@@ -1438,7 +1443,8 @@ async function runSequencePlay(
   let budget = playDuration;
   let totalStreamed = 0;
   let episodesCompleted = 0;
-  const episodes: EmbywatchEpisode[] = [];
+  let stopReason: WatchStopReason = 'unknown';
+  const episodes: Array<EmbywatchEpisode & { stats: PlaybackStats }> = [];
   const maxEpisodes = typeof config.maxEpisodesPerRun === 'number' && config.maxEpisodesPerRun > 0
     ? config.maxEpisodesPerRun
     : 2;
@@ -1452,12 +1458,14 @@ async function runSequencePlay(
     let segStreamed = 0;
     let segNote: RealWatchNote | undefined;
     let segTranscoded = false;
+    let segStats = emptyPlaybackStats();
     if (watchSeconds > 0) {
       console.log(`[embywatch] Watching "${cur.item.Name}" (${cur.item.Type}) from ${curStart}s for ${watchSeconds}s`);
       const played = await playSegment(serverUrl, ctx, cur, curStart, watchSeconds);
       segStreamed = played.streamedBytes;
       segNote = played.note;
       segTranscoded = played.transcoded === true;
+      segStats = played.stats;
       totalStreamed += segStreamed;
     }
 
@@ -1486,21 +1494,35 @@ async function runSequencePlay(
         streamedBytes: ctx.realWatch ? segStreamed : undefined,
         realWatchNote: segNote,
         realWatchTranscoded: segTranscoded ? true : undefined,
+        stats: segStats,
       });
     }
 
-    if (!finished) break; // budget exhausted mid-item; leave the partial in resume
+    if (!finished) {
+      stopReason = budget <= 0 ? 'target_reached' : 'media_end';
+      break; // leave the partial in resume
+    }
     if (episodesCompleted >= maxEpisodes) {
+      stopReason = budget <= 0 ? 'target_reached' : 'episode_limit';
       console.log(`[embywatch] Sequence Play: reached episode limit (${maxEpisodes}), ending sequence`);
       break;
     }
     cur = await getNextEpisode(serverUrl, ctx, cur.item, verifyPlayable);
     curStart = 0;
+    if (!cur) stopReason = budget <= 0 ? 'target_reached' : 'no_next_episode';
   }
 
   // Fall back to a placeholder entry if nothing ever played (e.g. runtime unknown
   // and budget 0), so the log always has a top-level item.
   const totalWatched = episodes.reduce((s, e) => s + e.watchedSeconds, 0);
+  if (totalWatched >= playDuration) stopReason = 'target_reached';
+  const stats = sumPlaybackStats(episodes.map(episode => episode.stats));
+  const assessment = assessWatchEvidence({
+    targetSeconds: playDuration, observedSeconds: totalWatched,
+    streamedBytes: ctx.realWatch ? totalStreamed : null,
+    realWatchRequired: ctx.realWatch, stopReason, stats,
+    streamUnavailable: episodes.some(episode => episode.realWatchNote !== undefined),
+  });
   const head = episodes[episodes.length - 1] ?? {
     itemType: 'Unknown',
     title: 'Unknown',
@@ -1523,7 +1545,7 @@ async function runSequencePlay(
 
   return {
     ...head,
-    // watchedSeconds reflects the whole sequence so the total matches playDuration
+    // The sequence can stop below its target; assessment records that shortfall.
     watchedSeconds: totalWatched,
     streamedBytes: ctx.realWatch ? totalStreamed : undefined,
     realWatchNote: totalStreamed === 0 ? runNote : undefined,
@@ -1531,6 +1553,8 @@ async function runSequencePlay(
     sequencePlay: true,
     episodesCompleted,
     episodes,
+    stats,
+    assessment,
   };
 }
 
@@ -1657,7 +1681,7 @@ async function runEmbywatchSession(
 
   console.log(`[embywatch] Watching "${item.Name}" (${item.Type}) from ${startSeconds}s, duration ${watchDuration}s`);
 
-  const { streamedBytes, note, transcoded } = await playSegment(serverUrl, ctx, picked, startSeconds, watchDuration);
+  const { streamedBytes, note, transcoded, stats } = await playSegment(serverUrl, ctx, picked, startSeconds, watchDuration);
 
   // 6. Optionally mark the item as watched (enabled by default)
   let markedWatched = false;
@@ -1682,6 +1706,14 @@ async function runEmbywatchSession(
     streamedBytes: ctx.realWatch ? streamedBytes : undefined,
     realWatchNote: note,
     realWatchTranscoded: transcoded ? true : undefined,
+    stats,
+    assessment: assessWatchEvidence({
+      targetSeconds: playDuration, observedSeconds: watchDuration,
+      streamedBytes: ctx.realWatch ? streamedBytes : null,
+      realWatchRequired: ctx.realWatch,
+      stopReason: watchDuration >= playDuration ? 'target_reached' : 'media_end',
+      stats, streamUnavailable: note !== undefined,
+    }),
     proxy: proxyLabel,
   };
 }

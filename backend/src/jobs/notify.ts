@@ -4,6 +4,20 @@ import { StringSession } from "telegram/sessions";
 import { fetch as undiciFetch } from "undici";
 import type { TgAccount } from "../types";
 import { db } from "../db/database";
+import { CONNECT_TIMEOUT_MS, settleQuietly, withTimeout } from "../util/timeout";
+import {
+  LEGACY_NOTIFICATION_RETRY_REASON,
+  NOTIFICATION_MAX_ATTEMPTS,
+  NOTIFICATION_RETRY_COOLDOWN_MS,
+  NotificationRetryRejected,
+  notificationDeliveryStore,
+  sanitizeNotificationText,
+  type NewNotificationDelivery,
+  type NotificationDeliveryContext,
+  type NotificationDeliveryDTO,
+  type NotificationDeliveryRecord,
+} from "../db/notificationDeliveries";
+export type { NotificationDeliveryContext, NotificationDeliveryDTO } from "../db/notificationDeliveries";
 
 export type NotifyEvent = "success" | "failed";
 
@@ -225,15 +239,86 @@ export async function sendTgNotify(
   );
 
   try {
-    await client.connect();
-    await client.sendMessage(target, { message: truncateNotifyMessage(message) });
+    await withTimeout(Promise.resolve(client.connect()), CONNECT_TIMEOUT_MS, "Notification account connection timed out");
+    await withTimeout(
+      Promise.resolve(client.sendMessage(target, { message: truncateNotifyMessage(message) })),
+      15_000,
+      "Notification account send timed out",
+    );
   } finally {
-    // destroy, not disconnect -- only destroy stops the GramJS ping loop (issue #14)
-    try {
-      await client.destroy();
-    } catch {
-      /* ignore */
+    await settleQuietly(client.destroy());
+  }
+}
+
+function credentialSecrets(cfg: NotifyConfig, account?: TgAccount | null): string[] {
+  return [cfg.botToken, account?.apiHash, account?.sessionString].filter(
+    (value): value is string => typeof value === "string" && value.length > 0,
+  );
+}
+
+function deliverySecrets(cfg: NotifyConfig, account?: TgAccount | null, recipient?: string): string[] {
+  return [...credentialSecrets(cfg, account), ...(recipient ? [recipient] : [])];
+}
+
+function safeDeliveryError(error: unknown, secrets: readonly string[]): string {
+  return sanitizeNotificationText(error, secrets);
+}
+
+function receiptDto(record: NotificationDeliveryRecord): NotificationDeliveryDTO {
+  const cooldownAt = Date.parse(record.lastAttemptAt ?? record.createdAt);
+  const cooldownElapsed = Number.isFinite(cooldownAt) && Date.now() - cooldownAt >= NOTIFICATION_RETRY_COOLDOWN_MS;
+  return {
+    id: record.id,
+    jobId: record.jobId,
+    logId: record.logId,
+    status: record.status,
+    channel: record.channel,
+    attempts: record.attempts,
+    createdAt: record.createdAt,
+    lastAttemptAt: record.lastAttemptAt,
+    error: record.channel === "legacy" && record.status === "failed"
+      ? `${record.lastError ? `${record.lastError} · ` : ""}${LEGACY_NOTIFICATION_RETRY_REASON}`
+      : record.lastError,
+    canRetry: record.status === "failed" && record.channel === "bot" &&
+      record.attempts < NOTIFICATION_MAX_ATTEMPTS && cooldownElapsed &&
+      Boolean(record.recipient && record.body),
+  };
+}
+
+function createDelivery(
+  context: NotificationDeliveryContext | undefined,
+  input: Omit<NewNotificationDelivery, keyof NotificationDeliveryContext>,
+  failure?: string,
+): { store: ReturnType<typeof notificationDeliveryStore>; record: NotificationDeliveryRecord } | null {
+  if (!context) return null;
+  try {
+    const store = notificationDeliveryStore(db);
+    return { store, record: store.create({ ...context, ...input }, failure) };
+  } catch (error) {
+    console.warn("[notify] could not record notification delivery:", safeDeliveryError(error, input.secrets ?? []));
+    return null;
+  }
+}
+
+async function sendWithDelivery(
+  context: NotificationDeliveryContext | undefined,
+  input: Omit<NewNotificationDelivery, keyof NotificationDeliveryContext>,
+  send: () => Promise<void>,
+): Promise<void> {
+  const receipt = createDelivery(context, input);
+  try {
+    await send();
+    if (receipt) {
+      try { receipt.store.finish(receipt.record.id, receipt.record.attempts, "sent"); }
+      catch (error) { console.warn("[notify] could not finalize delivery receipt:", safeDeliveryError(error, input.secrets ?? [])); }
     }
+  } catch (error) {
+    const safeError = safeDeliveryError(error, input.secrets ?? []);
+    if (receipt) {
+      try { receipt.store.finish(receipt.record.id, receipt.record.attempts, "failed", safeError); }
+      catch (recordError) { console.warn("[notify] could not save delivery failure:", safeDeliveryError(recordError, input.secrets ?? [])); }
+    }
+    console.warn(input.channel === "bot" ? "[notify] bot notification failed:" : "[notify] TG notification failed:", safeError);
   }
 }
 
@@ -252,29 +337,89 @@ export async function notifyJobEvent(
   message: string,
   account?: TgAccount | null,
   target?: string | null,
+  context?: NotificationDeliveryContext,
 ): Promise<void> {
   const cfg = getNotifyConfig();
-  if (!cfg.events.includes(event)) return;
+  // A finished-but-unverified run is exactly what these alerts exist for, so it is
+  // delivered even when the install only subscribed to the event that triggered it.
+  if (!cfg.events.includes(event) && !context?.attention) return;
 
   if (cfg.botToken) {
     const chat = target?.trim() || cfg.botTarget;
-    if (!chat) return;
-    await sendBotNotify(cfg.botToken, chat, message).catch((e) =>
-      console.warn("[notify] bot notification failed:", e),
-    );
+    const secrets = deliverySecrets(cfg, account, chat ?? undefined);
+    if (!chat) {
+      createDelivery(context, {
+        channel: "bot", accountId: account?.id, recipient: "", body: message,
+        secrets, bodySecrets: credentialSecrets(cfg, account),
+      }, "Notification bot has no recipient configured");
+      return;
+    }
+    const recipient = normaliseBotTarget(chat);
+    await sendWithDelivery(context, {
+      channel: "bot", accountId: account?.id, recipient, body: message,
+      secrets, bodySecrets: credentialSecrets(cfg, account),
+    }, () => sendBotNotify(cfg.botToken!, recipient, message));
     return;
   }
 
-  // Deprecated sender. A failure still went to Saved Messages when no target was set.
-  if (!account?.sessionString) return;
+  // Preserve the legacy route semantics: successful events require an explicit target;
+  // failed events without one go to Saved Messages. No configured route means no receipt.
   const legacyTarget = target?.trim() || cfg.username;
   if (!legacyTarget && event !== "failed") return;
+  if (!account && !legacyTarget) return;
+  const recipient = legacyTarget ?? "me";
+  const secrets = deliverySecrets(cfg, account, recipient);
+  if (!account?.sessionString || !account.apiId || !account.apiHash) {
+    if (account || legacyTarget) {
+      createDelivery(context, {
+        channel: "legacy", accountId: account?.id, recipient, body: message,
+        secrets, bodySecrets: credentialSecrets(cfg, account),
+      }, "Legacy notification account is unavailable (missing session or API credentials)");
+    }
+    return;
+  }
+
   console.warn(
     "[notify] sending as the account is deprecated and will be removed in a future release -- set a notification bot token in Settings",
   );
-  await sendTgNotify(account, message, legacyTarget ?? "me").catch((e) =>
-    console.warn("[notify] TG notification failed:", e),
-  );
+  await sendWithDelivery(context, {
+    channel: "legacy", accountId: account.id, recipient, body: message,
+    secrets, bodySecrets: credentialSecrets(cfg, account),
+  }, () => sendTgNotify(account, message, recipient));
+}
+
+/** Safe delivery history; never includes recipient, body, token, or session data. */
+export function listNotificationDeliveries(limit = 20): NotificationDeliveryDTO[] {
+  return notificationDeliveryStore(db).list(limit).map(receiptDto);
+}
+
+/** Explicit user action only; never auto-replay an ambiguous delivery after a restart. */
+export async function retryNotificationDelivery(id: number): Promise<NotificationDeliveryDTO | null> {
+  const store = notificationDeliveryStore(db);
+  const existing = store.get(id);
+  if (!existing) return null;
+  if (existing.channel === "legacy") throw new NotificationRetryRejected(LEGACY_NOTIFICATION_RETRY_REASON);
+  const token = getNotifyConfig().botToken;
+  if (!token) throw new NotificationRetryRejected("Notification bot token is not currently configured");
+  const record = store.claimRetry(id);
+  if (!record) return null;
+
+  const secrets = [token, record.recipient ?? ""].filter(Boolean);
+  try {
+    // Use the original encrypted target/body, but the currently configured token.
+    await sendBotNotify(token, record.recipient!, record.body!);
+  } catch (error) {
+    const safeError = safeDeliveryError(error, secrets);
+    try { store.finish(record.id, record.attempts, "failed", safeError); }
+    catch (recordError) { console.warn("[notify] could not save retry failure:", safeDeliveryError(recordError, secrets)); }
+    console.warn("[notify] manual bot notification retry failed:", safeError);
+    return receiptDto(store.get(record.id)!);
+  }
+  // Finalizing outside the send's try/catch keeps a delivered message from being
+  // reported as unknown merely because the receipt write failed.
+  try { store.finish(record.id, record.attempts, "sent"); }
+  catch (error) { console.warn("[notify] could not finalize retried delivery receipt:", safeDeliveryError(error, secrets)); }
+  return receiptDto(store.get(record.id)!);
 }
 
 export function buildFailureMessage(

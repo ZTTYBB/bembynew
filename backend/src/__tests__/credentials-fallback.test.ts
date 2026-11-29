@@ -173,12 +173,12 @@ describe("loadEligibleJobs credential pairing", () => {
     expect(account?.apiHash).toBe("global-hash");
   });
 
-  it("resolves to nulls when neither account nor global credentials exist", () => {
+  it("excludes a check-in job whose account has no usable API credentials", () => {
     insertCheckinJob(insertAccount(null, null));
 
-    const [{ account }] = loadEligibleJobs();
-    expect(account?.apiId).toBeNull();
-    expect(account?.apiHash).toBeNull();
+    // A run without credentials can never authenticate, so the scheduler must not
+    // queue it: otherwise every window produces an avoidable failure.
+    expect(loadEligibleJobs()).toHaveLength(0);
   });
 });
 

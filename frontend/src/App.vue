@@ -2,7 +2,7 @@
   <div v-if="isPublicRoute" class="full-page">
     <router-view />
   </div>
-  <div v-else class="layout">
+  <div v-else class="layout" :data-interface="interfaceMode">
     <header class="mobile-header">
       <button class="hamburger-btn" @click="sidebarOpen = !sidebarOpen" :aria-expanded="sidebarOpen">
         <i class="fa-solid fa-bars"></i>
@@ -40,12 +40,23 @@
       <a class="nav-link" href="#" :class="{ active: currentView === 'messenger' }" @click.prevent="setView('messenger')"><i class="fa-brands fa-telegram"></i>{{ t('nav.messenger') }}</a>
       <a class="nav-link" href="#" :class="{ active: currentView === 'jobs' }" @click.prevent="setView('jobs')"><i class="fa-solid fa-robot"></i>{{ t('nav.jobs') }}</a>
       <a v-if="scheduleSeparatePage" class="nav-link" href="#" :class="{ active: currentView === 'schedule' }" @click.prevent="setView('schedule')"><i class="fa-solid fa-calendar-days"></i>{{ t('nav.schedule') }}</a>
+      <div class="nav-section">{{ t('nav.sectionAdvanced') }}</div>
       <a class="nav-link" href="#" :class="{ active: currentView === 'templates' }" @click.prevent="setView('templates')"><i class="fa-solid fa-layer-group"></i>{{ t('nav.templates') }}</a>
       <a class="nav-link" href="#" :class="{ active: currentView === 'warehouse' }" @click.prevent="setView('warehouse')"><i class="fa-solid fa-database"></i>{{ t('nav.warehouse') }}</a>
       <a class="nav-link" href="#" :class="{ active: currentView === 'logs' }" @click.prevent="setView('logs')"><i class="fa-solid fa-scroll"></i>{{ t('nav.logs') }}</a>
       <a class="nav-link" href="#" :class="{ active: currentView === 'settings' }" @click.prevent="setView('settings')"><i class="fa-solid fa-gear"></i>{{ t('nav.settings') }}</a>
       <a class="nav-link" href="#" :class="{ active: currentView === 'help' }" @click.prevent="setView('help')"><i class="fa-solid fa-circle-question"></i>{{ t('nav.help') }}</a>
       <div class="sidebar-footer">
+        <div class="interface-switcher" role="group" :aria-label="t('jobs.modeLabel')">
+          <button
+            class="interface-btn" :class="{ 'is-active': interfaceMode === 'classic' }"
+            :aria-pressed="interfaceMode === 'classic'" @click="setInterfaceMode('classic')"
+          >{{ t('jobs.modeClassic') }}</button>
+          <button
+            class="interface-btn" :class="{ 'is-active': interfaceMode === 'workbench' }"
+            :aria-pressed="interfaceMode === 'workbench'" @click="setInterfaceMode('workbench')"
+          >{{ t('jobs.modeWorkbench') }}</button>
+        </div>
         <div class="lang-switcher">
           <button class="lang-btn" @click="setLocale(locale === 'zh' ? 'en' : 'zh')">
             {{ locale === 'zh' ? 'EN' : '中文' }}
@@ -82,12 +93,13 @@
 </template>
 
 <script setup lang="ts">
-import { computed, defineAsyncComponent, h, onMounted, ref, watch, type Component } from 'vue';
+import { computed, defineAsyncComponent, h, onMounted, onUnmounted, ref, watch, type Component } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { version } from '../package.json';
 const APP_VERSION = version + (import.meta.env.DEV ? '-dev' : '');
 import { t, locale, setLocale } from './i18n';
 import { authApi, requirePasswordChangeSignal, updatesApi } from './api/client';
+import { useInterfaceMode, syncInterfaceMode } from './composables/useInterfaceMode';
 import {
   loadSchedulePageSetting,
   scheduleSeparatePage,
@@ -176,6 +188,10 @@ onMounted(async () => {
   }
 });
 
+const { interfaceMode, setInterfaceMode } = useInterfaceMode();
+onMounted(() => window.addEventListener('storage', syncInterfaceMode));
+onUnmounted(() => window.removeEventListener('storage', syncInterfaceMode));
+
 function logout() {
   localStorage.removeItem('token');
   localStorage.removeItem('bemby:requirePasswordChange');
@@ -259,6 +275,32 @@ async function submitForcePwdChange() {
 
 /* A newer build is published. A dot rather than a word: it has to sit inside the
    brand block without pushing the version around. */
+.interface-switcher {
+  display: flex;
+  gap: 2px;
+  margin-bottom: 8px;
+  padding: 2px;
+  border: 1px solid var(--border, #2c2c3e);
+  border-radius: 6px;
+}
+
+.interface-btn {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-secondary, #aaa);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.interface-btn.is-active {
+  background: var(--bg-hover, rgba(255, 255, 255, 0.08));
+  color: var(--text-primary, #fff);
+}
+
 .update-dot {
   display: inline-block;
   width: 7px;

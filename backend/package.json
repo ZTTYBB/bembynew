@@ -1,6 +1,6 @@
 {
   "name": "bemby-backend",
-  "version": "1.0.16",
+  "version": "1.0.17",
   "scripts": {
     "start": "node dist/server.js",
     "prebuild": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\"",
